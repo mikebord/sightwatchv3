@@ -1,0 +1,64 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sightwatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sightwatch}
+      POSTGRES_DB: sightwatch
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sightwatch"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg2://sightwatch:${POSTGRES_PASSWORD:-sightwatch}@db:5432/sightwatch
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      SEED_DEMO: ${SEED_DEMO:-1}
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-}
+      # Frigate media download (fixes login-walled snapshot/clip links):
+      FRIGATE_URL: ${FRIGATE_URL:-}
+      FRIGATE_USER: ${FRIGATE_USER:-}
+      FRIGATE_PASSWORD: ${FRIGATE_PASSWORD:-}
+      FRIGATE_VERIFY_SSL: ${FRIGATE_VERIFY_SSL:-0}
+      DATA_DIR: /data
+    volumes:
+      - appdata:/data           # uploaded clips, snapshots and the custom logo
+    ports:
+      - "${APP_PORT:-7556}:8000"
+
+  smtp-bridge:
+    # Optional: turns a mail inbox into SMTP alerts.
+    # Start with: docker compose --profile smtp-bridge up -d
+    image: python:3.12-slim
+    profiles: ["smtp-bridge"]
+    restart: unless-stopped
+    depends_on:
+      - app
+    command: ["python", "/bridge/bridge.py"]
+    volumes:
+      - ./smtp-bridge:/bridge:ro
+    environment:
+      IMAP_HOST: ${IMAP_HOST:-}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_USER: ${IMAP_USER:-}
+      IMAP_PASSWORD: ${IMAP_PASSWORD:-}
+      IMAP_FOLDER: ${IMAP_FOLDER:-INBOX}
+      POLL_SECONDS: ${POLL_SECONDS:-30}
+      WEBHOOK_URL: http://app:8000/api/webhooks/smtp
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-}
+      SITE_REGEX: ${SITE_REGEX:-}
+      CAMERA_REGEX: ${CAMERA_REGEX:-}
+
+volumes:
+  pgdata:
+  appdata:
