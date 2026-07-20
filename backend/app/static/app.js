@@ -60,6 +60,10 @@ function logoHTML() {
 function applyBrand() {
   document.title = BRAND.platform_name;
   if (BRAND.accent) document.documentElement.style.setProperty("--brand", BRAND.accent);
+  const src = BRAND.logo ? `/api/settings/logo?v=${encodeURIComponent(BRAND.logo)}` : "/assets/sightwatch-logo.png";
+  let fav = document.querySelector("link[rel='icon']");
+  if (!fav) { fav = document.createElement("link"); fav.rel = "icon"; document.head.appendChild(fav); }
+  fav.href = src;
 }
 
 function modal(title, bodyHTML, wide = false) {
@@ -210,16 +214,17 @@ function schGridHTML(grid, { editable = false, mini = false } = {}) {
   const g = norm96(grid) || fullGrid(true);
   if (mini) {
     // hourly preview: an hour lights up if any of its quarters is on
-    let html = `<table class="sch mini readonly"><tbody>`;
+    let html = `<table class="sch mini readonly"><tr><th class="day"></th>${
+      Array.from({ length: 24 }, (_, h) => `<th>${h}</th>`).join("")}</tr>`;
     for (let d = 0; d < 7; d++) {
       html += `<tr><td class="day">${DAYS[d]}</td>`;
       for (let h = 0; h < 24; h++) {
         const on = g[d][h * 4] || g[d][h * 4 + 1] || g[d][h * 4 + 2] || g[d][h * 4 + 3];
-        html += `<td class="c ${on ? "on" : ""}"></td>`;
+        html += `<td class="c ${on ? "on" : ""}" title="${DAYS[d]} ${h}:00"></td>`;
       }
       html += "</tr>";
     }
-    return html + "</tbody></table>";
+    return html + "</table>";
   }
   const cls = "sch" + (editable ? "" : " readonly");
   let html = `<table class="${cls}"><tr><th></th>${Array.from({ length: 24 }, (_, h) => `<th colspan="4">${h}</th>`).join("")}</tr>`;
@@ -324,6 +329,7 @@ function fieldValueHTML(f, v) {
 
 // ------------------------------------------------------------------ auth + boot
 function logout() {
+  stopAlertStream();
   TOKEN = ""; ME = null;
   localStorage.removeItem("sw_token");
   location.hash = "";
@@ -414,6 +420,7 @@ const ICONS = {
   pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg>',
   bin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 11v6M14 11v6"/></svg>',
   side: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 6l-5 6 5 6M18 6l-5 6 5 6"/></svg>',
+  swap: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg>',
 };
 
 if (localStorage.getItem("sw_mini") === "1") document.body.classList.add("mini");
@@ -482,29 +489,63 @@ function shell(active, contentHTML) {
       `<a href="#/${id}" class="${active === id ? "on" : ""}" title="${label}">${icon}<span>${label}</span></a>`).join("")}
     </nav>
     <div class="spacer"></div>
-    <div class="whoami">
-      <b>${esc(ME.full_name || ME.email)}</b>
-      <span class="k">${esc(ME.role)}${(ME.teams || []).length ? " · " + esc(ME.teams.map(t => t.name).join(", ")) : ""}</span>
-      <button id="logout">Sign out</button>
-    </div>
   </aside>
   <main>
     <div class="topbar">
-      <div class="bellwrap">
-        <button class="btn sm" id="bell" title="Latest incidents">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
-          Incidents<span class="badge" id="bellbadge" hidden></span>
-        </button>
-        <div class="belldrop" id="belldrop" hidden></div>
+      <div class="clock mono" id="nyclock">${nyNow()}</div>
+      <div class="topbar-right">
+        <div class="bellwrap">
+          <button class="btn sm" id="bell" title="Latest incidents">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+            Incidents<span class="badge" id="bellbadge" hidden></span>
+          </button>
+          <div class="belldrop" id="belldrop" hidden></div>
+        </div>
+        <div class="userwrap">
+          <button class="btn sm" id="userbtn" title="Account">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.9-3.7 3.9-5.5 7.5-5.5s6.6 1.8 7.5 5.5"/></svg>
+            ${esc((ME.first_name || ME.full_name || ME.email).split(" ")[0])}
+          </button>
+          <div class="userdrop" id="userdrop" hidden>
+            <div class="userinfo">
+              <b>${esc(ME.full_name || ME.email)}</b>
+              <span class="hint">${esc(ME.email)}</span>
+              <div class="userchips">
+                <span class="chip role-${esc(ME.role)}">${esc(ME.role)}</span>
+                ${(ME.teams || []).map(t => `<span class="chip">${esc(t.name)}</span>`).join("")}
+              </div>
+            </div>
+            ${admin ? '<button class="useritem" id="gosettings">Settings</button>' : ""}
+            <button class="useritem" id="logout">Sign out</button>
+          </div>
+        </div>
       </div>
     </div>
     ${contentHTML}</main>`;
   wireBell();
-  $("#logout").onclick = logout;
+  wireUserMenu();
+  startClock();
   $("#collapse").onclick = () => {
     document.body.classList.toggle("mini");
     localStorage.setItem("sw_mini", document.body.classList.contains("mini") ? "1" : "0");
   };
+}
+
+function wireUserMenu() {
+  const btn = $("#userbtn"), drop = $("#userdrop");
+  if (!btn) return;
+  btn.onclick = e => {
+    e.stopPropagation();
+    drop.hidden = !drop.hidden;
+    const bd = $("#belldrop");
+    if (bd) bd.hidden = true;
+    if (!drop.hidden)
+      document.addEventListener("click", () => { drop.hidden = true; }, { once: true });
+  };
+  drop.onclick = e => e.stopPropagation();
+  const gs = $("#gosettings");
+  if (gs) gs.onclick = () => { drop.hidden = true; location.hash = "#/settings"; };
+  $("#logout").onclick = logout;
 }
 
 // ------------------------------------------------------------------ site view modal (read-only)
@@ -527,16 +568,39 @@ async function openSiteModal(siteId) {
     ${s.schedule_grid ? `<div class="schwrap">${schGridHTML(s.schedule_grid, { mini: true })}</div>`
                       : '<p class="hint" style="margin:0">Monitored around the clock.</p>'}
     ${canEdit ? `<div style="margin-top:18px"><a class="btn primary" href="#/sites/${s.id}/edit">Edit site</a></div>` : ""}
-  `);
+  `, { width: 780 });
   const editLink = m.el.querySelector("a.btn");
   if (editLink) editLink.onclick = () => m.close();
 }
 
 // ------------------------------------------------------------------ dashboard
+const emptyFilters = () => ({ source: "", camera: "", date_from: "", date_to: "", hour_start: "", hour_end: "", site_id: "" });
 const dash = { tab: "new", page: 1, pages: 1, counts: {}, items: [], selected: null,
-               timer: null, loading: false, media: { mode: null, idx: 0, timer: null } };
+               timer: null, loading: false, media: { mode: null, idx: 0, timer: null },
+               q: "", filters: emptyFilters(), filtersOpen: false, sites: null, searchTimer: null };
 
 let PENDING_ALERT = null;   // alert id from a #/alerts/<id> deep link
+
+// turns the active search box + filter panel into a query-string tail
+function filterParams() {
+  const f = dash.filters;
+  const p = new URLSearchParams();
+  if (dash.q.trim()) p.set("q", dash.q.trim());
+  if (f.site_id) p.set("site_id", f.site_id);
+  if (f.source) p.set("source", f.source);
+  if (f.camera.trim()) p.set("camera", f.camera.trim());
+  if (f.date_from) p.set("date_from", f.date_from);
+  if (f.date_to) p.set("date_to", f.date_to);
+  if (f.hour_start !== "") p.set("hour_start", f.hour_start);
+  if (f.hour_end !== "") p.set("hour_end", f.hour_end);
+  const s = p.toString();
+  return s ? "&" + s : "";
+}
+
+// true when any filter beyond the status tab is narrowing the queue
+function filtersActive() {
+  return !!(dash.q.trim() || Object.values(dash.filters).some(v => v !== ""));
+}
 
 function mergeSelected() {
   if (!dash.selected) { dash.selected = dash.items[0] || null; return; }
@@ -546,7 +610,7 @@ function mergeSelected() {
 
 async function loadAlerts(reset = true) {
   if (reset) dash.page = 1;
-  const d = await api(`/api/alerts?status=${dash.tab}&page=${dash.page}`);
+  const d = await api(`/api/alerts?status=${dash.tab}&page=${dash.page}${filterParams()}`);
   dash.pages = d.pages;
   dash.counts = d.counts;
   if (reset) dash.items = d.items;
@@ -559,7 +623,7 @@ async function loadAlerts(reset = true) {
 
 async function pollAlerts() {
   // refresh the newest page and update anything we already show
-  const d = await api(`/api/alerts?status=${dash.tab}&page=1`);
+  const d = await api(`/api/alerts?status=${dash.tab}&page=1${filterParams()}`);
   dash.pages = d.pages;
   dash.counts = d.counts;
   const firstIds = new Set(d.items.map(a => a.id));
@@ -572,13 +636,52 @@ function thumbHTML(a) {
   return `<span class="thumb ph"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></span>`;
 }
 
-function queueHTML() {
+// status tabs — relocated to the top of the right-hand panel, with the
+// Filters toggle sitting alongside them
+function tabsHTML() {
   const c = dash.counts;
   const tabs = [
     ["new", "Live", c.new], ["resolved", "Resolved", c.resolved],
     ["incident", "Incident", c.incident], ["out_of_zone", "Out of zone", c.out_of_zone],
     ["false_alert", "False", c.false_alert], ["all", "All", ""],
   ];
+  return `<div class="tabsbar">
+    <div class="tabs">${tabs.map(([id, label, n]) =>
+      `<button data-tab="${id}" class="${dash.tab === id ? "on" : ""}">${label}${n !== "" && n != null ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>
+    <button class="btn sm ${dash.filtersOpen || filtersActive() ? "primary" : ""}" id="togglefilters">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18M6 12h12M10 19h4"/></svg>
+      Filters${filtersActive() ? " ·" : ""}
+    </button>
+  </div>`;
+}
+
+function filterPanelHTML() {
+  const f = dash.filters;
+  const sites = dash.sites || [];
+  const srcOpts = Object.entries(SOURCES).map(([v, label]) =>
+    `<option value="${v}" ${f.source === v ? "selected" : ""}>${label}</option>`).join("");
+  const siteOpts = sites.map(s =>
+    `<option value="${s.id}" ${String(f.site_id) === String(s.id) ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+  return `<div class="card filterpanel"><div class="bd">
+    <div class="fphead"><span class="k">Search alerts</span>
+      <button class="x" id="closefilters" aria-label="Close">×</button></div>
+    <div class="grid2">
+      <label class="f"><span>Date from (ET)</span><input type="date" id="f_from" value="${esc(f.date_from)}"></label>
+      <label class="f"><span>Date to (ET)</span><input type="date" id="f_to" value="${esc(f.date_to)}"></label>
+      <label class="f"><span>Start hour (0–23 ET)</span><input type="number" min="0" max="23" id="f_hs" value="${esc(f.hour_start)}" placeholder="Any"></label>
+      <label class="f"><span>End hour (0–23 ET)</span><input type="number" min="0" max="23" id="f_he" value="${esc(f.hour_end)}" placeholder="Any"></label>
+      <label class="f"><span>Site</span><select id="f_site"><option value="">All sites</option>${siteOpts}</select></label>
+      <label class="f"><span>Source</span><select id="f_source"><option value="">All sources</option>${srcOpts}</select></label>
+    </div>
+    <label class="f"><span>Camera</span><input type="text" id="f_camera" value="${esc(f.camera)}" placeholder="Filter by camera name"></label>
+    <div class="modal-actions">
+      <button class="btn" id="f_clear">Clear</button>
+      <button class="btn primary" id="f_search">Search</button>
+    </div>
+  </div></div>`;
+}
+
+function queueListHTML() {
   const items = dash.items.map(a => `
     <button class="qitem ${dash.selected && dash.selected.id === a.id ? "on" : ""}" data-id="${a.id}">
       ${thumbHTML(a)}
@@ -594,38 +697,70 @@ function queueHTML() {
     </button>`).join("");
   const more = dash.page < dash.pages
     ? '<div class="loadmore hint" id="loadmore">Scroll for more…</div>' : "";
+  const empty = filtersActive()
+    ? '<div class="empty-state">No alerts match these filters.<br><span class="hint">Adjust or clear the filters to see more.</span></div>'
+    : '<div class="empty-state">No alerts in this view.<br><span class="hint">New alerts appear here as cameras report in.</span></div>';
+  return `<div class="queue" id="queuescroll">${items || empty}${more}</div>`;
+}
+
+function queueHTML() {
   return `<div class="card">
-    <div class="tabs">${tabs.map(([id, label, n]) =>
-      `<button data-tab="${id}" class="${dash.tab === id ? "on" : ""}">${label}${n !== "" && n != null ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>
-    <div class="queue" id="queuescroll">${items || '<div class="empty-state">No alerts in this view.<br><span class="hint">New alerts appear here as cameras report in.</span></div>'}${more}</div>
+    <div class="qsearch">
+      <input type="search" id="qsearch" placeholder="Search within alert queue…" value="${esc(dash.q)}" autocomplete="off">
+    </div>
+    <div id="queuelist">${queueListHTML()}</div>
   </div>`;
+}
+
+function videoPlayerHTML(clip) {
+  return `<div class="player rounded"><video src="${esc(clip)}" controls autoplay muted loop playsinline></video></div>`;
+}
+
+function snapPlayerHTML(imgs) {
+  const i = Math.min(dash.media.idx, imgs.length - 1);
+  let inner = `<img id="carimg" src="${esc(imgs[i])}" alt="alert snapshot">`;
+  if (imgs.length > 1) {
+    inner += `
+    <button class="car-arrow l" data-car="-1" aria-label="Previous">‹</button>
+    <button class="car-arrow r" data-car="1" aria-label="Next">›</button>`;
+    // dots get unusable with dozens of scraped frames — show a counter instead
+    inner += imgs.length > 12
+      ? `<div class="carousel-count" id="carcount">${i + 1} / ${imgs.length}</div>`
+      : `<div class="carousel-nav">${imgs.map((_, j) => `<span class="${j === i ? "on" : ""}" data-dot="${j}"></span>`).join("")}</div>`;
+  }
+  return `<div class="player rounded">${inner}</div>`;
 }
 
 function mediaHTML(a) {
   const clip = a.clip_path || a.clip_url;
   const imgs = a.images || [];
   if (!clip && !imgs.length) return "";          // nothing to show — hide the whole block
-  const both = clip && imgs.length;
-  if (!dash.media.mode || (dash.media.mode === "video" && !clip) || (dash.media.mode === "images" && !imgs.length))
-    dash.media.mode = clip ? "video" : "images";
-  const mode = dash.media.mode;
-  let toggle = "";
-  if (both) toggle = `<div class="mediatoggle">
+  const hasBoth = clip && imgs.length;
+  // when the alert has both, "Change view" flips between the single chooser
+  // (clip / snapshots) and showing both side by side
+  const showBoth = hasBoth && dash.media.both;
+  // the clip/snapshots chooser picks which single view is shown
+  let mode = dash.media.mode === "images" ? "images" : "video";
+  if (!clip) mode = "images";
+  if (!imgs.length) mode = "video";
+  dash.media.mode = mode;
+
+  let controls = "";
+  if (hasBoth) {
+    controls = `<div class="mediatoggle">
+      <button id="changeview" class="${showBoth ? "on" : ""}">${ICONS.swap} ${showBoth ? "Single view" : "Show both"}</button>
+    </div>`;
+    if (!showBoth) controls += `<div class="mediatoggle">
       <button data-m="video" class="${mode === "video" ? "on" : ""}">Video clip</button>
       <button data-m="images" class="${mode === "images" ? "on" : ""}">Snapshots (${imgs.length})</button>
     </div>`;
-  let inner;
-  if (mode === "video") {
-    inner = `<video src="${esc(clip)}" controls autoplay muted loop playsinline></video>`;
-  } else {
-    const i = Math.min(dash.media.idx, imgs.length - 1);
-    inner = `<img id="carimg" src="${esc(imgs[i])}" alt="alert snapshot">`;
-    if (imgs.length > 1) inner += `
-      <button class="car-arrow l" data-car="-1" aria-label="Previous">‹</button>
-      <button class="car-arrow r" data-car="1" aria-label="Next">›</button>
-      <div class="carousel-nav">${imgs.map((_, j) => `<span class="${j === i ? "on" : ""}" data-dot="${j}"></span>`).join("")}</div>`;
   }
-  return `${toggle}<div class="player ${both ? "" : "rounded"}">${inner}</div>`;
+
+  let inner;
+  if (showBoth) inner = `<div class="mediasplit">${videoPlayerHTML(clip)}${snapPlayerHTML(imgs)}</div>`;
+  else if (mode === "video") inner = videoPlayerHTML(clip);
+  else inner = snapPlayerHTML(imgs);
+  return `${controls}${inner}`;
 }
 
 function detailHTML() {
@@ -658,8 +793,11 @@ function detailHTML() {
 function startCarousel() {
   clearInterval(dash.media.timer);
   const a = dash.selected;
-  if (!a || dash.media.mode !== "images" || !(a.images || []).length) return;
+  if (!a || !(dash.media.both || dash.media.mode === "images") || !(a.images || []).length) return;
   if (a.images.length < 2) return;
+  // no clip but a burst of scraped frames -> play them fast so the sequence
+  // reads like a video; otherwise keep the relaxed slideshow pace
+  const videoLike = !(a.clip_path || a.clip_url) && a.images.length > 3;
   dash.media.timer = setInterval(() => {
     if (!location.hash.startsWith("#/dashboard") && location.hash !== "") return clearInterval(dash.media.timer);
     dash.media.idx = (dash.media.idx + 1) % a.images.length;
@@ -667,18 +805,27 @@ function startCarousel() {
     if (!img) return clearInterval(dash.media.timer);
     img.src = a.images[dash.media.idx];
     $$(".carousel-nav span").forEach((s, j) => s.classList.toggle("on", j === dash.media.idx));
-  }, 2200);
+    const cnt = $("#carcount");
+    if (cnt) cnt.textContent = `${dash.media.idx + 1} / ${a.images.length}`;
+  }, videoLike ? 250 : 2200);
 }
 
 function redrawQueue() {
-  const q = $("#queue");
-  if (!q) return;
+  const list = $("#queuelist");
+  if (!list) return;
   const scroller = $("#queuescroll");
   const pos = scroller ? scroller.scrollTop : 0;
-  q.innerHTML = queueHTML();
+  list.innerHTML = queueListHTML();      // only the list — leaves the search box (and its focus) alone
   const ns = $("#queuescroll");
   if (ns) ns.scrollTop = pos;
   wireDash(true);
+}
+
+function redrawTabs() {
+  const bar = $("#tabsbar");
+  if (!bar) return;
+  bar.innerHTML = tabsHTML();
+  wireTabs();
 }
 
 async function dashboardView() {
@@ -694,32 +841,87 @@ async function dashboardView() {
     } catch (e) { toast("Alert not found or not visible to you", true); }
   }
   if (!dash.items.length && !dash.counts.new) {
-    shell("dashboard", `<div class="pagehead"><div><h1>Alert queue</h1></div></div><p class="hint">Loading…</p>`);
+    shell("dashboard", `<p class="hint">Loading…</p>`);
     await loadAlerts(true);
   }
+  if (dash.sites === null) {
+    try { dash.sites = await api("/api/sites"); } catch { dash.sites = []; }
+  }
   shell("dashboard", `
-    <div class="pagehead">
-      <div><h1>Alert queue</h1><div class="sub mono" id="nyclock">${nyNow()}</div></div>
-    </div>
     <div class="dash">
       <div id="queue">${queueHTML()}</div>
-      <div id="detail">${detailHTML()}</div>
+      <div class="dashright">
+        <div id="tabsbar">${tabsHTML()}</div>
+        ${dash.filtersOpen ? `<div id="filterpanel">${filterPanelHTML()}</div>` : ""}
+        <div id="detail">${detailHTML()}</div>
+      </div>
     </div>`);
   wireDash();
   startCarousel();
-  startClock();
+  startAlertStream();
   clearInterval(dash.timer);
-  dash.timer = setInterval(async () => {
+  dash.timer = setInterval(() => {
     if (!location.hash.startsWith("#/dashboard")) return clearInterval(dash.timer);
-    try { await pollAlerts(); redrawQueue(); } catch {}
+    refreshDash();          // slow fallback; the SSE stream does the fast path
   }, 8000);
 }
 
-function wireDash(queueOnly = false) {
+const mediaSig = a => a ? `${a.id}|${(a.images || []).length}|${a.clip_path || a.clip_url || ""}|${a.media_at || ""}` : "";
+let REFRESHING = false;
+
+async function refreshDash() {
+  if (REFRESHING) return;
+  if (!location.hash.startsWith("#/dashboard") && location.hash !== "") return;
+  REFRESHING = true;
+  try {
+    const before = mediaSig(dash.selected);
+    await pollAlerts(); redrawQueue(); redrawTabs();
+    // scraped frames/clip arrive in the background — refresh the player
+    // when the selected alert's media set grows (stops once scraping ends)
+    if (mediaSig(dash.selected) !== before) {
+      $("#detail").innerHTML = detailHTML();
+      wireDash(); startCarousel();
+    }
+  } catch {} finally { REFRESHING = false; }
+}
+
+// SSE push: the server pings the moment an alert lands or media is scraped,
+// so the queue updates instantly instead of waiting out the poll interval
+let ALERT_STREAM = null;
+function startAlertStream() {
+  if (ALERT_STREAM || !TOKEN) return;
+  try {
+    ALERT_STREAM = new EventSource(`/api/alerts/stream?token=${encodeURIComponent(TOKEN)}`);
+    ALERT_STREAM.onmessage = () => refreshDash();
+    // on error EventSource reconnects by itself (retry: 3000 from the server)
+  } catch {}
+}
+
+function stopAlertStream() {
+  if (ALERT_STREAM) { ALERT_STREAM.close(); ALERT_STREAM = null; }
+}
+
+// tab bar + Filters toggle — wired on their own so redrawTabs() can reuse it
+function wireTabs() {
   $$("[data-tab]").forEach(b => b.onclick = async () => {
     dash.tab = b.dataset.tab;
     await loadAlerts(true); dashboardView();
   });
+  const tf = $("#togglefilters");
+  if (tf) tf.onclick = () => { dash.filtersOpen = !dash.filtersOpen; dashboardView(); };
+}
+
+function readFilterInputs() {
+  const g = id => { const el = $("#" + id); return el ? el.value.trim() : ""; };
+  dash.filters = {
+    date_from: g("f_from"), date_to: g("f_to"),
+    hour_start: g("f_hs"), hour_end: g("f_he"),
+    site_id: g("f_site"), source: g("f_source"), camera: g("f_camera"),
+  };
+}
+
+function wireDash(queueOnly = false) {
+  wireTabs();
   $$(".qitem").forEach(b => b.onclick = () => {
     dash.selected = dash.items.find(a => a.id === +b.dataset.id);
     dash.media = { mode: null, idx: 0, timer: dash.media.timer };
@@ -738,7 +940,35 @@ function wireDash(queueOnly = false) {
       catch {} finally { dash.loading = false; }
     });
   }
+  // left-hand quick search — debounced; redraws only the list so focus is kept
+  const qs = $("#qsearch");
+  if (qs && !queueOnly) qs.oninput = () => {
+    dash.q = qs.value;
+    clearTimeout(dash.searchTimer);
+    dash.searchTimer = setTimeout(async () => {
+      dash.page = 1;
+      try { await loadAlerts(true); } catch {}
+      redrawQueue(); redrawTabs();
+    }, 350);
+  };
   if (queueOnly) return;
+  // filter panel controls
+  const fsearch = $("#f_search");
+  if (fsearch) fsearch.onclick = async () => {
+    readFilterInputs();
+    dash.page = 1;
+    try { await loadAlerts(true); } catch (e) { return toast(e.message, true); }
+    dashboardView();
+  };
+  const fclear = $("#f_clear");
+  if (fclear) fclear.onclick = async () => {
+    dash.filters = emptyFilters();
+    dash.page = 1;
+    try { await loadAlerts(true); } catch {}
+    dashboardView();
+  };
+  const fclose = $("#closefilters");
+  if (fclose) fclose.onclick = () => { dash.filtersOpen = false; dashboardView(); };
   $$("[data-act]").forEach(b => b.onclick = async () => {
     try {
       const resolving = b.dataset.act !== "new";
@@ -758,6 +988,13 @@ function wireDash(queueOnly = false) {
       dashboardView();
     } catch (e) { toast(e.message, true); }
   });
+  const cv = $("#changeview");
+  if (cv) cv.onclick = () => {
+    dash.media.both = !dash.media.both;   // flip between single chooser and side-by-side
+    dash.media.idx = 0;
+    $("#media").innerHTML = mediaHTML(dash.selected);
+    wireDash(); startCarousel();
+  };
   $$("[data-m]").forEach(b => b.onclick = () => {
     dash.media.mode = b.dataset.m; dash.media.idx = 0;
     $("#media").innerHTML = mediaHTML(dash.selected);

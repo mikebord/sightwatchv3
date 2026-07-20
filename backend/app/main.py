@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.requests import Request
 
-from . import seed
+from . import maintenance, seed
 from .database import Base, engine
 from .routers import alerts, auth_routes, settings_routes, sites, teams, templates, users, webhooks
 
@@ -37,8 +37,17 @@ for r in (auth_routes, users, teams, sites, templates, alerts, webhooks, setting
 @app.on_event("startup")
 def startup():
     Base.metadata.create_all(bind=engine)
+    # create_all never alters existing tables — add late columns by hand
+    from sqlalchemy import text
+    for col in ("received_at", "media_at"):
+        try:
+            with engine.begin() as conn:   # one txn per ALTER — a failed one must not poison the next
+                conn.execute(text(f"ALTER TABLE alerts ADD COLUMN {col} TIMESTAMPTZ"))
+        except Exception:
+            pass  # column already exists
     os.makedirs(CLIPS_DIR, exist_ok=True)
     seed.run()
+    maintenance.start_cleanup_thread()
 
 
 # Proper clip/snapshot serving with correct MIME types and range support for video

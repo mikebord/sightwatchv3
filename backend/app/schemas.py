@@ -183,6 +183,8 @@ class AlertOut(BaseModel):
     handled_by: Optional[UserOut] = None
     handled_at: Optional[datetime] = None
     created_at: datetime
+    received_at: Optional[datetime] = None
+    media_at: Optional[datetime] = None
 
     @field_validator("images", mode="before")
     @classmethod

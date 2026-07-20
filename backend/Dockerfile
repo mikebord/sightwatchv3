@@ -1,4 +1,6 @@
 FROM python:3.12-slim
+# ffmpeg: HEVC camera clips are transcoded to H.264 so they play in any browser
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

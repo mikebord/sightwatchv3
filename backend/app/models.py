@@ -136,7 +136,9 @@ class Alert(Base):
     within_schedule = Column(Boolean, default=True)
     handled_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     handled_at = Column(DateTime(timezone=True), nullable=True)
-    created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, index=True)  # event time (from payload)
+    received_at = Column(DateTime(timezone=True), nullable=True)   # when the webhook landed here
+    media_at = Column(DateTime(timezone=True), nullable=True)      # when scraped media finished arriving
     site = relationship("Site", back_populates="alerts")
     handled_by = relationship("User")
 

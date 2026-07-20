@@ -25,11 +25,16 @@ services:
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       SEED_DEMO: ${SEED_DEMO:-1}
       WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-}
+      ALERT_RETENTION_DAYS: ${ALERT_RETENTION_DAYS:-30}   # auto-delete alerts+media after N days (0 = keep forever)
       # Frigate media download (fixes login-walled snapshot/clip links):
       FRIGATE_URL: ${FRIGATE_URL:-}
+      FRIGATE_URL2: ${FRIGATE_URL2:-}   # secondary server — its webhook adds ?server=2
       FRIGATE_USER: ${FRIGATE_USER:-}
       FRIGATE_PASSWORD: ${FRIGATE_PASSWORD:-}
       FRIGATE_VERIFY_SSL: ${FRIGATE_VERIFY_SSL:-0}
+      # Actuate full-media scrape (all frames + clip from the alert page):
+      ACTUATE_PASSWORD: ${ACTUATE_PASSWORD:-}
+      ACTUATE_MAX_FRAMES: ${ACTUATE_MAX_FRAMES:-40}
       DATA_DIR: /data
     volumes:
       - appdata:/data           # uploaded clips, snapshots and the custom logo
