@@ -36,6 +36,10 @@ services:
       FRIGATE_USER: ${FRIGATE_USER:-}
       FRIGATE_PASSWORD: ${FRIGATE_PASSWORD:-}
       FRIGATE_VERIFY_SSL: ${FRIGATE_VERIFY_SSL:-0}
+      # Hyperping uptime (site Online/Offline). The key is usually set in
+      # Settings -> Hyperping; this env var is the fallback:
+      HYPERPING_API_KEY: ${HYPERPING_API_KEY:-}
+      HYPERPING_POLL_SECONDS: ${HYPERPING_POLL_SECONDS:-60}
       # Actuate full-media scrape (all frames + clip from the alert page):
       ACTUATE_PASSWORD: ${ACTUATE_PASSWORD:-}
       ACTUATE_MAX_FRAMES: ${ACTUATE_MAX_FRAMES:-40}
