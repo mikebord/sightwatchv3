@@ -118,6 +118,7 @@ class Site(Base):
     form_template = relationship("FormTemplate")
     teams = relationship("Team", secondary=team_sites, back_populates="sites")
     alerts = relationship("Alert", back_populates="site")
+    monitors = relationship("SiteMonitor", back_populates="site")
 
 
 class Alert(Base):
@@ -153,6 +154,33 @@ class Camera(Base):
     stream_url = Column(String(1000), nullable=False)
     enabled = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class SiteMonitor(Base):
+    """Mirror of one Hyperping uptime monitor.
+
+    Synced from the Hyperping API on a background thread and matched to a
+    Site by name using the same rule the webhooks use (case-insensitive,
+    underscores read as spaces) - name a Hyperping monitor after the site and
+    the link forms itself. `pinned` marks a link an admin made by hand, which
+    the auto-matcher then leaves alone. Status is a plain string (not an Enum)
+    so new Hyperping states never need a Postgres ALTER TYPE.
+    """
+    __tablename__ = "site_monitors"
+    id = Column(Integer, primary_key=True)
+    uuid = Column(String(120), unique=True, nullable=False, index=True)   # hyperping monitor uuid
+    name = Column(String(255), default="")
+    slug = Column(String(255), default="", index=True)   # normalize(name) - the site match key
+    url = Column(String(1000), default="")
+    protocol = Column(String(32), default="")
+    status = Column(String(32), default="unknown")       # up | down | paused | unknown
+    paused = Column(Boolean, default=False)
+    site_id = Column(Integer, ForeignKey("sites.id", ondelete="SET NULL"), nullable=True, index=True)
+    pinned = Column(Boolean, default=False)              # admin-set link; auto-match skips it
+    checked_at = Column(DateTime(timezone=True), nullable=True)   # last successful sync
+    changed_at = Column(DateTime(timezone=True), nullable=True)   # last status transition
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    site = relationship("Site", back_populates="monitors")
 
 
 class Setting(Base):

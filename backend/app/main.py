@@ -10,7 +10,8 @@ from starlette.requests import Request
 
 from . import maintenance, seed
 from .database import Base, engine
-from .routers import alerts, auth_routes, live, settings_routes, sites, teams, templates, users, webhooks
+from .routers import (alerts, auth_routes, live, monitors, settings_routes, sites, teams,
+                      templates, users, webhooks)
 
 DATA_DIR = os.getenv("DATA_DIR", "./data")
 CLIPS_DIR = os.path.join(DATA_DIR, "clips")
@@ -30,7 +31,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth_routes, users, teams, sites, templates, alerts, webhooks, settings_routes, live):
+for r in (auth_routes, users, teams, sites, templates, alerts, webhooks, settings_routes, live,
+          monitors):
     app.include_router(r.router)
 
 
@@ -55,6 +57,7 @@ def startup():
     seed.run()
     maintenance.start_cleanup_thread()
     live.start_sync_thread()
+    monitors.start_sync_thread()
 
 
 # Proper clip/snapshot serving with correct MIME types and range support for video

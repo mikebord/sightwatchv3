@@ -52,6 +52,20 @@ const STATUS_LABEL = { new: "New", not_a_threat: "Not a threat", incident: "Inci
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const callto = p => `<a href="callto:${esc(String(p).replace(/[^+\d]/g, ""))}">${esc(p)}</a>`;
 
+// ---- site connectivity (Hyperping uptime monitors) ----
+const UPTIME = { up: "Online", down: "Offline", paused: "Paused",
+                 unknown: "Unknown", unmonitored: "Not monitored" };
+// cache so every view can paint a status without waiting on a request
+let SITE_UP = { configured: false, enabled: false, byId: {}, counts: {}, sites: [] };
+const upDot = st => `<span class="sdot ${st}"></span>`;
+const upChip = st => `<span class="chip up-${st}" title="${UPTIME[st]}">${upDot(st)}${UPTIME[st]}</span>`;
+// live placeholder: refreshSiteStatus() repaints every one of these in place
+const upSlot = siteId => `<span data-sitestat="${siteId}">${upSlotHTML(siteId)}</span>`;
+function upSlotHTML(siteId) {
+  const row = SITE_UP.byId[siteId];
+  return row && row.status !== "unmonitored" ? upChip(row.status) : "";
+}
+
 function logoHTML() {
   const src = BRAND.logo ? `/api/settings/logo?v=${encodeURIComponent(BRAND.logo)}` : "/assets/sightwatch-logo.png";
   return `<img src="${src}" alt="${esc(BRAND.platform_name)}" class="logoimg">`;
@@ -474,6 +488,80 @@ function wireBell() {
   BELL_TIMER = setInterval(() => { if (ME) refreshBell(); else clearInterval(BELL_TIMER); }, 15000);
 }
 
+// ------------- site connectivity pill (topbar, every page) -------------
+// Backed by /api/monitors, which is scoped exactly like the Sites page: an
+// operator only ever gets the sites their teams cover.
+let STAT_TIMER = null;
+
+async function refreshSiteStatus() {
+  try {
+    const d = await api("/api/monitors");
+    SITE_UP = { configured: d.configured, enabled: d.enabled, counts: d.counts || {},
+                sites: d.sites || [], last_sync: d.last_sync, byId: {} };
+    SITE_UP.sites.forEach(r => { SITE_UP.byId[r.site_id] = r; });
+  } catch { return; }
+  paintSiteStatus();
+}
+
+// repaints the pill plus every status placeholder currently on screen
+function paintSiteStatus() {
+  $$("[data-sitestat]").forEach(el => { el.innerHTML = upSlotHTML(+el.dataset.sitestat); });
+  const wrap = $("#statwrap");
+  if (!wrap) return;
+  const monitored = SITE_UP.sites.filter(r => r.status !== "unmonitored");
+  if (!SITE_UP.configured || !monitored.length) { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  const down = monitored.filter(r => r.status === "down").length;
+  const up = monitored.filter(r => r.status === "up").length;
+  const worst = down ? "down" : (up === monitored.length ? "up" : "paused");
+  $("#statdot").className = `sdot ${worst}`;
+  $("#statlabel").textContent = down ? `${down} site${down > 1 ? "s" : ""} offline`
+                                     : `${up}/${monitored.length} online`;
+  const drop = $("#statdrop");
+  if (drop && !drop.hidden) drop.innerHTML = statListHTML();
+}
+
+function statListHTML() {
+  const rows = SITE_UP.sites.filter(r => r.status !== "unmonitored")
+    .sort((a, b) => (a.status === "down" ? -1 : b.status === "down" ? 1 : a.site_name.localeCompare(b.site_name)));
+  if (!rows.length) return '<div class="statitem hint" style="cursor:default">No site monitors yet.</div>';
+  const list = rows.map(r => `
+    <button class="statitem" data-statsite="${r.site_id}">
+      ${upDot(r.status)}<b>${esc(r.site_name)}</b>
+      <span class="hint mono">${UPTIME[r.status]}</span>
+    </button>`).join("");
+  const sync = SITE_UP.last_sync
+    ? `<div class="statitem hint" style="cursor:default;font-size:11px">Checked ${fmtTime(SITE_UP.last_sync)} ET</div>` : "";
+  return list + sync;
+}
+
+function wireSiteStatus() {
+  paintSiteStatus();
+  const btn = $("#statbtn"), drop = $("#statdrop");
+  if (btn) {
+    btn.onclick = e => {
+      e.stopPropagation();
+      const bd = $("#belldrop");
+      if (bd) bd.hidden = true;
+      drop.hidden = !drop.hidden;
+      if (!drop.hidden) {
+        drop.innerHTML = statListHTML();
+        document.addEventListener("click", () => { drop.hidden = true; }, { once: true });
+      }
+    };
+    drop.onclick = e => {
+      e.stopPropagation();
+      const b = e.target.closest("[data-statsite]");
+      if (!b) return;
+      drop.hidden = true;
+      openSiteModal(+b.dataset.statsite);
+    };
+  }
+  clearInterval(STAT_TIMER);
+  refreshSiteStatus();
+  STAT_TIMER = setInterval(() => { if (ME) refreshSiteStatus(); else clearInterval(STAT_TIMER); }, 30000);
+}
+
 function shell(active, contentHTML) {
   const admin = ME.role === "admin";
   const links = [
@@ -497,6 +585,12 @@ function shell(active, contentHTML) {
     <div class="topbar">
       <div class="clock mono" id="nyclock">${nyNow()}</div>
       <div class="topbar-right">
+        <div class="statwrap" id="statwrap" hidden>
+          <button class="btn sm" id="statbtn" title="Site connectivity">
+            <span class="sdot" id="statdot"></span><span id="statlabel">Sites</span>
+          </button>
+          <div class="statdrop" id="statdrop" hidden></div>
+        </div>
         <div class="bellwrap">
           <button class="btn sm" id="bell" title="Latest incidents">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
@@ -526,6 +620,7 @@ function shell(active, contentHTML) {
     </div>
     ${contentHTML}</main>`;
   wireBell();
+  wireSiteStatus();
   wireUserMenu();
   startClock();
   $("#collapse").onclick = () => {
@@ -596,13 +691,40 @@ async function openSiteModal(siteId) {
       ${s.teams.map(t => `<span class="chip">${esc(t.name)}</span>`).join("")}
     </div>
     <dl class="kv">${rows || '<dd class="hint">No details filled in yet.</dd>'}</dl>
+    <div class="k" style="margin:18px 0 8px">Connectivity</div>
+    <div id="siteuptime"><span class="hint">Checking…</span></div>
     <div class="k" style="margin:18px 0 8px">Monitoring schedule (New York time)</div>
     ${s.schedule_grid ? `<div class="schwrap">${schGridHTML(s.schedule_grid, { mini: true })}</div>`
                       : '<p class="hint" style="margin:0">Monitored around the clock.</p>'}
     ${canEdit ? `<div style="margin-top:18px"><a class="btn primary" href="#/sites/${s.id}/edit">Edit site</a></div>` : ""}
   `, { width: 780 });
+  drawSiteUptime(s.id, m.el);
   const editLink = m.el.querySelector("a.btn");
   if (editLink) editLink.onclick = () => m.close();
+}
+
+// Per-site Hyperping detail for the site modal. Operators see the status of
+// their own sites; the monitor's endpoint stays admin/IT only.
+async function drawSiteUptime(siteId, root) {
+  const box = $("#siteuptime", root);
+  if (!box) return;
+  let d;
+  try { d = await api(`/api/monitors/sites/${siteId}`); }
+  catch { box.innerHTML = '<p class="hint" style="margin:0">Connectivity is unavailable.</p>'; return; }
+  if (!d.monitors.length) {
+    box.innerHTML = `<p class="hint" style="margin:0">No uptime monitor is linked to this site.${
+      canSeeKeys() ? " Name a Hyperping monitor \u201c" + esc(d.site_name) + "\u201d \u2014 or link one in Settings \u2192 Hyperping." : ""}</p>`;
+    return;
+  }
+  box.innerHTML = `
+    <div style="margin-bottom:10px">${upChip(d.status)}</div>
+    ${d.monitors.map(m => `
+      <div class="camrow">
+        <span class="mname">${upDot(m.status)}<span>${esc(m.name)}</span></span>
+        ${canSeeKeys() && m.url ? `<code class="ep">${esc(m.url)}</code>` : "<span></span>"}
+        <span class="hint mono">${UPTIME[m.status]}</span>
+        <span class="hint mono">${m.changed_at ? "since " + fmtTime(m.changed_at) : ""}</span>
+      </div>`).join("")}`;
 }
 
 // ------------------------------------------------------------------ dashboard
@@ -1017,6 +1139,7 @@ function detailHTML() {
       <div class="meta">
         ${a.site ? `<button class="site" data-site="${a.site.id}">${esc(a.site.name)}</button>`
                  : `<span class="site" style="text-decoration:none;color:var(--muted);cursor:default">${esc(a.site_name_raw)}</span>`}
+        ${a.site ? upSlot(a.site.id) : ""}
         ${a.camera ? `<span class="mono">${esc(a.camera)}</span>` : ""}
         <span class="chip src-${a.source}">${SOURCES[a.source]}</span>
         <span class="time mono" style="color:var(--muted)">${fmtTime(a.created_at)} ET</span>
@@ -1298,7 +1421,7 @@ function wireDash(queueOnly = false) {
 // ------------------------------------------------------------------ sites
 async function sitesView() {
   shell("sites", skelTableHTML());
-  const sites = await api("/api/sites");
+  const [sites] = await Promise.all([api("/api/sites"), refreshSiteStatus()]);
   const admin = ME.role === "admin";
   const canEdit = admin || ME.role === "manager";
   shell("sites", `
@@ -1307,9 +1430,10 @@ async function sitesView() {
       ${admin ? '<a class="btn primary" href="#/sites/new">+ New site</a>' : ""}
     </div>
     <div class="card"><table class="tbl"><thead><tr>
-      <th>Site</th>${canSeeKeys() ? "<th>Webhook match key</th>" : ""}<th>Form</th><th>Schedule</th><th>Teams</th><th style="width:110px">Action</th></tr></thead>
+      <th>Site</th><th style="width:130px">Status</th>${canSeeKeys() ? "<th>Webhook match key</th>" : ""}<th>Form</th><th>Schedule</th><th>Teams</th><th style="width:110px">Action</th></tr></thead>
       <tbody>${sites.map(s => `<tr class="click" data-view="${s.id}">
         <td><b>${esc(s.name)}</b></td>
+        <td>${upSlot(s.id)}</td>
         ${canSeeKeys() ? `<td><code class="ep">${esc(s.slug.replace(/ /g, "_"))}</code></td>` : ""}
         <td>${s.form_template ? esc(s.form_template.name) : '<span class="hint">—</span>'}</td>
         <td>${s.schedule_grid ? '<span class="chip">Custom</span>' : '<span class="chip st-not_a_threat">24/7</span>'}</td>
@@ -1320,7 +1444,7 @@ async function sitesView() {
           ${canEdit ? `<a class="iconbtn" href="#/sites/${s.id}/edit" title="Edit" onclick="event.stopPropagation()">${ICONS.pen}</a>` : ""}
           ${admin ? `<button class="iconbtn" data-del="${s.id}" title="Delete">${ICONS.bin}</button>` : ""}
         </td>
-      </tr>`).join("") || '<tr><td colspan="6"><div class="empty-state">No sites yet.</div></td></tr>'}</tbody></table></div>
+      </tr>`).join("") || '<tr><td colspan="7"><div class="empty-state">No sites yet.</div></td></tr>'}</tbody></table></div>
     ${canSeeKeys() ? '<p class="hint" style="margin-top:12px">Incoming payloads match a site case-insensitively, with underscores read as spaces — <code class="ep">10th_street</code> matches “10th Street”.</p>' : ""}`);
   // live-camera registry so the camera list can offer "Live" buttons
   try {
@@ -1328,6 +1452,7 @@ async function sitesView() {
     LIVE_CAMS = {};
     lc.forEach(c => { if (c.enabled) LIVE_CAMS[c.name] = c; });
   } catch {}
+  paintSiteStatus();
   $$("[data-view]").forEach(r => r.onclick = () => openSiteModal(+r.dataset.view));
   $$("[data-view2]").forEach(b => b.onclick = e => { e.stopPropagation(); openSiteModal(+b.dataset.view2); });
   $$("[data-cams]").forEach(b => b.onclick = async e => {
@@ -1983,6 +2108,31 @@ async function settingsView() {
           <button class="btn sm primary" id="nc_add">Add</button>
         </div>
       </div></div>
+    <div class="card" style="margin-bottom:16px"><div class="hd"><span class="k">Hyperping — site connectivity</span></div>
+      <div class="bd">
+        <p class="hint" style="margin-top:0">Pull the uptime monitors from your Hyperping project so every site shows
+        <b>Online / Offline</b> across the platform. A monitor is linked to a site by <b>name</b>, matched the same way
+        webhooks are — case-insensitive, underscores read as spaces — so a monitor called <code class="ep">10th_street</code>
+        lands on the site “10th Street”. Anything that doesn't match can be pointed at a site by hand below.
+        Users only ever see the sites their teams are assigned to.</p>
+        <div id="hpstate" class="hint">Loading…</div>
+        <div class="grid2" style="margin-top:12px">
+          <label class="f"><span>API key (Hyperping → project settings → Developers)</span>
+            <input type="password" id="hpkey" placeholder="paste to set / replace" autocomplete="off"></label>
+          <label class="f"><span>Check interval (seconds, min 30)</span>
+            <input type="number" id="hppoll" min="30" step="10" value="60"></label>
+        </div>
+        <label class="hint" style="display:flex;align-items:center;gap:6px;margin-bottom:12px">
+          <input type="checkbox" id="hpon" checked> Keep monitors in sync
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn primary" id="hpsave">Save & test connection</button>
+          <button class="btn" id="hpsync">Sync now</button>
+          <button class="btn" id="hpforget">Forget key</button>
+        </div>
+        <div class="k" style="margin:20px 0 8px">Monitors → sites</div>
+        <div id="hplist"><span class="hint">Loading…</span></div>
+      </div></div>
     <div class="card"><div class="hd"><span class="k">Webhook endpoints</span></div>
       <div class="bd">
         <p style="margin-top:0">The site name in each payload is matched case-insensitively, with underscores read as spaces. Field mappings per source live in <code class="ep">backend/app/routers/webhooks.py</code> (parse_actuate / parse_frigate / parse_smtp / parse_ftp).</p>
@@ -2114,6 +2264,80 @@ async function settingsView() {
         name: $("#nc_name").value, stream_url: $("#nc_url").value }) });
       $("#nc_name").value = ""; $("#nc_url").value = "";
       toast("Camera added"); drawCams();
+    } catch (e) { toast(e.message, true); }
+  };
+
+  // ---- hyperping admin ----
+  const drawHpState = cfg => {
+    const bits = [];
+    bits.push(cfg.configured
+      ? `<span class="chip up-up">${upDot("up")}Connected</span> <span class="hint mono">key ${esc(cfg.key_hint)}${cfg.from_env ? " (from environment)" : ""}</span>`
+      : '<span class="chip up-unknown">Not connected</span> <span class="hint">Paste an API key to link Hyperping.</span>');
+    if (cfg.configured)
+      bits.push(`<span class="hint">${cfg.monitors} monitor(s) · ${cfg.matched} matched to sites · ${cfg.unmatched} unmatched${
+        cfg.last_sync ? " · last checked " + fmtTime(cfg.last_sync) + " ET" : ""}</span>`);
+    if (cfg.last_error) bits.push(`<span class="hint" style="color:var(--alert)">Last error: ${esc(cfg.last_error)}</span>`);
+    if (!cfg.enabled && cfg.configured) bits.push('<span class="chip up-paused">Sync paused</span>');
+    $("#hpstate").innerHTML = bits.join("<br>");
+    $("#hppoll").value = cfg.poll_seconds;
+    $("#hpon").checked = cfg.enabled;
+  };
+
+  const drawHp = async () => {
+    try {
+      const [cfg, mons, sites] = await Promise.all([
+        api("/api/monitors/config"), api("/api/monitors/list"), api("/api/sites")]);
+      drawHpState(cfg);
+      const opts = sid => ['<option value="">— not linked —</option>'].concat(
+        sites.map(x => `<option value="${x.id}" ${x.id === sid ? "selected" : ""}>${esc(x.name)}</option>`)).join("");
+      $("#hplist").innerHTML = mons.map(m => `
+        <div class="monrow" data-mid="${m.id}">
+          <span class="mname">${upDot(m.status)}<span title="${esc(m.url || "")}">${esc(m.name)}</span></span>
+          <select class="m_site">${opts(m.site_id)}</select>
+          <span class="hint mono">${m.pinned ? "pinned" : (m.site_id ? "by name" : "no match: " + esc(m.match_key))}</span>
+          ${m.pinned ? `<button class="btn sm" data-mauto="${m.id}">Auto</button>` : "<span></span>"}
+        </div>`).join("") || '<p class="hint">No monitors yet — connect Hyperping, then press “Sync now”.</p>';
+      $$(".m_site").forEach(sel => sel.onchange = async () => {
+        const id = sel.closest(".monrow").dataset.mid;
+        try {
+          await api(`/api/monitors/${id}/link`, { method: "PUT",
+            body: JSON.stringify({ site_id: sel.value ? +sel.value : null }) });
+          toast("Monitor linked"); drawHp(); refreshSiteStatus();
+        } catch (e) { toast(e.message, true); }
+      });
+      $$("[data-mauto]").forEach(b => b.onclick = async () => {
+        try {
+          await api(`/api/monitors/${b.dataset.mauto}/link`, { method: "PUT", body: JSON.stringify({ auto: true }) });
+          toast("Back to name matching"); drawHp(); refreshSiteStatus();
+        } catch (e) { toast(e.message, true); }
+      });
+    } catch (e) { $("#hplist").innerHTML = `<span class="hint">${esc(e.message)}</span>`; }
+  };
+  drawHp();
+
+  const saveHp = async body => {
+    try {
+      const cfg = await api("/api/monitors/config", { method: "PUT", body: JSON.stringify(body) });
+      $("#hpkey").value = "";
+      toast(cfg.sync ? `Connected — ${cfg.sync.matched} of ${cfg.sync.monitors} monitor(s) matched a site`
+                     : "Hyperping settings saved");
+      drawHp(); refreshSiteStatus();
+    } catch (e) { toast(e.message, true); }
+  };
+  $("#hpsave").onclick = () => {
+    const body = { enabled: $("#hpon").checked, poll_seconds: +$("#hppoll").value || 60 };
+    if ($("#hpkey").value.trim()) body.api_key = $("#hpkey").value.trim();
+    saveHp(body);
+  };
+  $("#hpforget").onclick = async () => {
+    if (!await confirmBox("Remove the stored Hyperping API key? Site status stops updating.", { okLabel: "Forget key" })) return;
+    saveHp({ api_key: "" });
+  };
+  $("#hpsync").onclick = async () => {
+    try {
+      const r = await api("/api/monitors/sync", { method: "POST" });
+      toast(`${r.monitors} monitor(s) · ${r.matched} matched · ${r.unmatched} unmatched`);
+      drawHp(); refreshSiteStatus();
     } catch (e) { toast(e.message, true); }
   };
 }
