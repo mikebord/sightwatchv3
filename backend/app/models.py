@@ -25,6 +25,7 @@ class AlertSource(str, enum.Enum):
     ftp = "ftp"
     actuate = "actuate"
     frigate = "frigate"
+    deepstream = "deepstream"
 
 
 class AlertStatus(str, enum.Enum):
@@ -141,6 +142,17 @@ class Alert(Base):
     media_at = Column(DateTime(timezone=True), nullable=True)      # when scraped media finished arriving
     site = relationship("Site", back_populates="alerts")
     handled_by = relationship("User")
+
+
+class Camera(Base):
+    """Live-view mapping: an alert's camera string -> an RTSP source that
+    go2rtc restreams to the browser. `name` must match Alert.camera exactly."""
+    __tablename__ = "cameras"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(255), unique=True, nullable=False)
+    stream_url = Column(String(1000), nullable=False)
+    enabled = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
 
 
 class Setting(Base):

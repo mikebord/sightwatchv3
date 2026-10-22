@@ -190,10 +190,23 @@ def parse_ftp(p: dict) -> dict:
         "external_url": "",
         "timestamp": p.get("timestamp") or "",
     }
-
+    
+def parse_deepstream(p: dict) -> dict:
+    """DeepStream slip-and-fall pipeline. Multipart form: string fields below +
+    the evidence frames as files under "images" (stored as /clips/snap_*.jpg)."""
+    return {
+        "site": p.get("site", ""),
+        "camera": p.get("camera", ""),
+        "label": p.get("label", "") or "Slip and fall",
+        "message": p.get("message", ""),
+        "images": [],
+        "clip_url": "",
+        "external_url": "",
+        "timestamp": p.get("timestamp") or "",
+    }
 
 PARSERS = {"actuate": parse_actuate, "frigate": parse_frigate,
-           "smtp": parse_smtp, "ftp": parse_ftp}
+           "smtp": parse_smtp, "ftp": parse_ftp, "deepstream": parse_deepstream}
 
 
 # ---------------------------------------------------------------------------
@@ -448,6 +461,22 @@ def fetch_actuate_media(alert_id: int, external_url: str):
     frames_qs = (f"/enrichedframev3?custcam_id={quote(custcam_id)}&s3_folder={quote(s3_folder)}"
                  f"&token={quote(token)}&alert_label={quote(alert_label)}")
 
+    # keep the inline detection snapshot (the frame that TRIGGERED the alert)
+    # as images[0] — the dashboard shows it next to the scraped sequence
+    trigger = []
+    db0 = SessionLocal()
+    try:
+        a0 = db0.get(Alert, alert_id)
+        if a0:
+            try:
+                current = json.loads(a0.images or "[]")
+                if current and str(current[0]).startswith("/clips/"):
+                    trigger = [current[0]]
+            except Exception:
+                pass
+    finally:
+        db0.close()
+
     def commit(images=None, clip=None):
         db = SessionLocal()
         try:
@@ -455,7 +484,7 @@ def fetch_actuate_media(alert_id: int, external_url: str):
             if not alert:
                 return
             if images:
-                alert.images = json.dumps(images)   # local copies replace the inline snapshot
+                alert.images = json.dumps(trigger + images)   # trigger frame first, then the burst
             if clip and not alert.clip_path:
                 alert.clip_path = clip
                 alert.clip_url = ""
@@ -700,6 +729,9 @@ async def ingest(source: str, request: Request, background: BackgroundTasks):
                 background.add_task(fetch_frigate_media, alert.id, norm["frigate_event"],
                                     bool(norm.get("frigate_has_clip")),
                                     bool(norm.get("frigate_has_snapshot", True)), fbase)
+                from .live import auto_register_camera   # lazy: avoids import cycle
+                background.add_task(auto_register_camera, alert.camera, fbase,
+                                    request.query_params.get("server", ""))
             else:
                 print(f"[frigate] media fetch skipped for alert #{alert.id} — no FRIGATE_URL "
                       f"configured for server '{request.query_params.get('server', '')}'", flush=True)

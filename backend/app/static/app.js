@@ -45,7 +45,7 @@ function startClock() {
     el.textContent = nyNow();
   }, 1000);
 }
-const SOURCES = { smtp: "SMTP", ftp: "FTP", actuate: "Actuate", frigate: "Frigate" };
+const SOURCES = { smtp: "SMTP", ftp: "FTP", actuate: "Actuate", frigate: "Frigate", deepstream: "Fall AI" };
 const ROLES = [["operator", "Operator"], ["manager", "Manager"], ["it", "IT"], ["admin", "Admin"]];
 const canSeeKeys = () => ME && (ME.role === "admin" || ME.role === "it");
 const STATUS_LABEL = { new: "New", not_a_threat: "Not a threat", incident: "Incident", out_of_zone: "Out of zone", false_alert: "False alert" };
@@ -421,6 +421,9 @@ const ICONS = {
   bin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 11v6M14 11v6"/></svg>',
   side: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 6l-5 6 5 6M18 6l-5 6 5 6"/></svg>',
   swap: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>',
+  cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
 };
 
 if (localStorage.getItem("sw_mini") === "1") document.body.classList.add("mini");
@@ -548,6 +551,35 @@ function wireUserMenu() {
   $("#logout").onclick = logout;
 }
 
+// ---- skeleton screens: shimmering placeholders while a page loads ----
+const skelBox = (w, h, extra = "") => `<div class="skel" style="width:${w};height:${h};${extra}"></div>`;
+
+function skelTableHTML(rows = 6) {
+  return `
+    <div class="pagehead"><div>${skelBox("180px", "26px")}${skelBox("260px", "13px", "margin-top:8px")}</div>${skelBox("110px", "36px")}</div>
+    <div class="card"><div class="bd">
+      ${Array.from({ length: rows }, () => `<div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
+        ${skelBox("22%", "16px")}${skelBox("18%", "14px")}${skelBox("12%", "14px")}${skelBox("20%", "14px")}${skelBox("10%", "14px")}
+      </div>`).join("")}
+    </div></div>`;
+}
+
+function skelDashHTML() {
+  const qrows = Array.from({ length: 7 }, () => `<div style="display:flex;gap:11px;padding:11px 13px;border-bottom:1px solid var(--line)">
+      ${skelBox("62px", "42px", "flex:0 0 auto")}
+      <div style="flex:1">${skelBox("70%", "14px")}${skelBox("45%", "11px", "margin-top:8px")}</div>
+    </div>`).join("");
+  return `<div class="dash">
+    <div><div class="card"><div class="qsearch">${skelBox("100%", "34px")}</div>${qrows}</div></div>
+    <div class="dashright">
+      <div style="display:flex;gap:8px">${skelBox("70px", "30px")}${skelBox("95px", "30px")}${skelBox("85px", "30px")}${skelBox("110px", "30px")}</div>
+      <div class="card">${skelBox("85%", "400px", "margin:14px auto 0")}<div class="bd">
+        ${skelBox("40%", "18px")}${skelBox("70%", "13px", "margin-top:10px")}${skelBox("55%", "13px", "margin-top:8px")}
+      </div></div>
+    </div>
+  </div>`;
+}
+
 // ------------------------------------------------------------------ site view modal (read-only)
 async function openSiteModal(siteId) {
   let s;
@@ -580,6 +612,7 @@ const dash = { tab: "new", page: 1, pages: 1, counts: {}, items: [], selected: n
                q: "", filters: emptyFilters(), filtersOpen: false, sites: null, searchTimer: null };
 
 let PENDING_ALERT = null;   // alert id from a #/alerts/<id> deep link
+let LIVE_CAMS = {};         // alert camera name -> {id, name} when live view is configured
 
 // turns the active search box + filter panel into a query-string tail
 function filterParams() {
@@ -673,7 +706,10 @@ function filterPanelHTML() {
       <label class="f"><span>Site</span><select id="f_site"><option value="">All sites</option>${siteOpts}</select></label>
       <label class="f"><span>Source</span><select id="f_source"><option value="">All sources</option>${srcOpts}</select></label>
     </div>
-    <label class="f"><span>Camera</span><input type="text" id="f_camera" value="${esc(f.camera)}" placeholder="Filter by camera name"></label>
+    <label class="f"><span>Camera</span><select id="f_camera" ${f.site_id ? "" : "disabled"}>
+      <option value="">${f.site_id ? "All cameras" : "Pick a site first"}</option>
+      ${f.camera ? `<option selected>${esc(f.camera)}</option>` : ""}
+    </select></label>
     <div class="modal-actions">
       <button class="btn" id="f_clear">Clear</button>
       <button class="btn primary" id="f_search">Search</button>
@@ -716,19 +752,147 @@ function videoPlayerHTML(clip) {
   return `<div class="player rounded"><video src="${esc(clip)}" controls autoplay muted loop playsinline></video></div>`;
 }
 
+// Actuate alerts keep the frame that TRIGGERED the alert as images[0] and the
+// scraped burst after it — the slideshow runs over the burst only, with the
+// trigger frame shown as its own pane (like the source platform does).
+const isActuateBurst = a => a && a.source === "actuate" && (a.images || []).length > 1;
+function carFrames(a) {
+  const imgs = (a && a.images) || [];
+  return isActuateBurst(a) ? imgs.slice(1) : imgs;
+}
+
+function snapsHTML(a) {
+  if (!isActuateBurst(a)) return snapPlayerHTML(carFrames(a));
+  return `<div class="mediasplit">
+    <div class="player rounded">
+      <img id="trigimg" src="${esc(a.images[0])}" alt="trigger frame" title="Frame that triggered the alert — click to enlarge">
+      <span class="trigtag">Trigger</span>
+    </div>
+    ${snapPlayerHTML(carFrames(a))}
+  </div>`;
+}
+
 function snapPlayerHTML(imgs) {
   const i = Math.min(dash.media.idx, imgs.length - 1);
-  let inner = `<img id="carimg" src="${esc(imgs[i])}" alt="alert snapshot">`;
+  let inner = `<img id="carimg" src="${esc(imgs[i])}" alt="alert snapshot" title="Click to enlarge">`;
   if (imgs.length > 1) {
     inner += `
     <button class="car-arrow l" data-car="-1" aria-label="Previous">‹</button>
-    <button class="car-arrow r" data-car="1" aria-label="Next">›</button>`;
-    // dots get unusable with dozens of scraped frames — show a counter instead
-    inner += imgs.length > 12
-      ? `<div class="carousel-count" id="carcount">${i + 1} / ${imgs.length}</div>`
-      : `<div class="carousel-nav">${imgs.map((_, j) => `<span class="${j === i ? "on" : ""}" data-dot="${j}"></span>`).join("")}</div>`;
+    <button class="car-arrow r" data-car="1" aria-label="Next">›</button>
+    <div class="carbar">
+      <button class="carplay" id="carplay" title="Play / pause">${dash.media.paused ? ICONS.play : ICONS.pause}</button>
+      <input type="range" id="carscrub" min="0" max="${imgs.length - 1}" step="1" value="${i}" title="Select frame">
+      <span class="carcount" id="carcount">${i + 1} / ${imgs.length}</span>
+    </div>`;
   }
   return `<div class="player rounded">${inner}</div>`;
+}
+
+// keeps every visible control (inline player + lightbox) on the same frame
+function syncCarUI() {
+  const a = dash.selected;
+  const imgs = carFrames(a);
+  if (!imgs.length) return;
+  const i = Math.min(dash.media.idx, imgs.length - 1);
+  const label = `${i + 1} / ${imgs.length}`;
+  const set = (sel, fn) => { const el = $(sel); if (el) fn(el); };
+  set("#carimg", el => { el.src = imgs[i]; });
+  set("#carscrub", el => { el.value = i; });
+  set("#carcount", el => { el.textContent = label; });
+  set("#carplay", el => { el.innerHTML = dash.media.paused ? ICONS.play : ICONS.pause; });
+  set("#lbimg", el => { el.src = imgs[i]; });
+  set("#lbscrub", el => { el.value = i; });
+  set("#lbcount", el => { el.textContent = label; });
+  set("#lbplay", el => { el.innerHTML = dash.media.paused ? ICONS.play : ICONS.pause; });
+}
+
+// manual frame step — selecting a frame pauses the slideshow
+function stepFrame(d) {
+  const n = carFrames(dash.selected).length;
+  if (!n) return;
+  dash.media.paused = true;
+  dash.media.idx = (Math.min(dash.media.idx, n - 1) + d + n) % n;
+  syncCarUI();
+}
+
+function togglePlay() {
+  dash.media.paused = !dash.media.paused;
+  syncCarUI();
+}
+
+// ---- lightbox: enlarged snapshot view with the same slideshow controls ----
+function lbKeys(e) {
+  if (e.key === "Escape") closeLightbox();
+  else if (e.key === "ArrowLeft") stepFrame(-1);
+  else if (e.key === "ArrowRight") stepFrame(1);
+  else if (e.key === " ") { e.preventDefault(); togglePlay(); }
+}
+
+function closeLightbox() {
+  const ov = $("#lightbox");
+  if (ov) ov.remove();
+  document.removeEventListener("keydown", lbKeys);
+}
+
+function openLightbox(staticSrc) {
+  // openLightbox("url") -> enlarged single frame (e.g. the trigger frame);
+  // openLightbox()      -> enlarged slideshow over the current frame set
+  const single = typeof staticSrc === "string";
+  const frames = carFrames(dash.selected);
+  const i = Math.min(dash.media.idx, frames.length - 1);
+  const src = single ? staticSrc : frames[i];
+  if (!src) return;
+  closeLightbox();
+  const multi = !single && frames.length > 1;
+  const ov = document.createElement("div");
+  ov.className = "lightbox";
+  ov.id = "lightbox";
+  ov.innerHTML = `
+    <button class="lb-x" aria-label="Close">×</button>
+    <img ${single ? "" : 'id="lbimg"'} src="${esc(src)}" alt="alert snapshot" draggable="false">
+    ${multi ? `
+    <button class="car-arrow l" data-lbcar="-1" aria-label="Previous">‹</button>
+    <button class="car-arrow r" data-lbcar="1" aria-label="Next">›</button>
+    <div class="carbar lbbar">
+      <button class="carplay" id="lbplay" title="Play / pause">${dash.media.paused ? ICONS.play : ICONS.pause}</button>
+      <input type="range" id="lbscrub" min="0" max="${frames.length - 1}" step="1" value="${i}" title="Select frame">
+      <span class="carcount" id="lbcount">${i + 1} / ${frames.length}</span>
+    </div>` : ""}`;
+  document.body.appendChild(ov);
+  ov.onclick = e => { if (e.target === ov) closeLightbox(); };
+  $(".lb-x", ov).onclick = closeLightbox;
+  $$("[data-lbcar]", ov).forEach(b => b.onclick = () => stepFrame(+b.dataset.lbcar));
+  const sc = $("#lbscrub", ov);
+  if (sc) sc.oninput = () => { dash.media.paused = true; dash.media.idx = +sc.value; syncCarUI(); };
+  const pb = $("#lbplay", ov);
+  if (pb) pb.onclick = togglePlay;
+  document.addEventListener("keydown", lbKeys);
+
+  // mouse-wheel zoom + drag-to-pan (double-click resets)
+  const im = ov.querySelector("img");
+  const Z = { s: 1, x: 0, y: 0 };
+  const apply = () => { im.style.transform = `translate(${Z.x}px, ${Z.y}px) scale(${Z.s})`; };
+  ov.addEventListener("wheel", e => {
+    e.preventDefault();
+    Z.s = Math.max(1, Math.min(8, Z.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    if (Z.s === 1) { Z.x = 0; Z.y = 0; }
+    apply();
+  }, { passive: false });
+  let drag = null;
+  im.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    drag = { x: e.clientX - Z.x, y: e.clientY - Z.y };
+    im.setPointerCapture(e.pointerId);
+    im.style.cursor = "grabbing";
+  });
+  im.addEventListener("pointermove", e => {
+    if (!drag) return;
+    Z.x = e.clientX - drag.x;
+    Z.y = e.clientY - drag.y;
+    apply();
+  });
+  im.addEventListener("pointerup", () => { drag = null; im.style.cursor = "grab"; });
+  im.addEventListener("dblclick", () => { Z.s = 1; Z.x = 0; Z.y = 0; apply(); });
 }
 
 function mediaHTML(a) {
@@ -736,8 +900,9 @@ function mediaHTML(a) {
   const imgs = a.images || [];
   if (!clip && !imgs.length) return "";          // nothing to show — hide the whole block
   const hasBoth = clip && imgs.length;
-  // when the alert has both, "Change view" flips between the single chooser
-  // (clip / snapshots) and showing both side by side
+  // when the alert has both, side-by-side is the DEFAULT; "Change view"
+  // flips to the single chooser (clip / snapshots) and back
+  if (dash.media.both === undefined) dash.media.both = true;
   const showBoth = hasBoth && dash.media.both;
   // the clip/snapshots chooser picks which single view is shown
   let mode = dash.media.mode === "images" ? "images" : "video";
@@ -757,10 +922,88 @@ function mediaHTML(a) {
   }
 
   let inner;
-  if (showBoth) inner = `<div class="mediasplit">${videoPlayerHTML(clip)}${snapPlayerHTML(imgs)}</div>`;
+  if (showBoth) inner = `<div class="mediasplit">${videoPlayerHTML(clip)}${snapPlayerHTML(carFrames(a))}</div>`;
   else if (mode === "video") inner = videoPlayerHTML(clip);
-  else inner = snapPlayerHTML(imgs);
+  else inner = snapsHTML(a);
   return `${controls}${inner}`;
+}
+
+// ---- live view: MSE video over the platform's authenticated WS proxy ----
+let LIVE_WS = null;
+
+function closeLiveView() {
+  if (LIVE_WS) { try { LIVE_WS.close(); } catch {} LIVE_WS = null; }
+  const ov = $("#liveview");
+  if (ov) ov.remove();
+  document.removeEventListener("keydown", liveKeys);
+}
+
+function liveKeys(e) { if (e.key === "Escape") closeLiveView(); }
+
+function openLiveView(cam) {
+  closeLightbox();
+  closeLiveView();
+  const ov = document.createElement("div");
+  ov.className = "lightbox";
+  ov.id = "liveview";
+  ov.innerHTML = `
+    <button class="lb-x" aria-label="Close">×</button>
+    <div class="livewrap">
+      <div class="livehdr mono"><span class="livedot"></span>LIVE — ${esc(cam.name)}<span class="hint" id="livestate" style="margin-left:10px">connecting…</span></div>
+      <video id="livevid" autoplay muted playsinline></video>
+    </div>`;
+  document.body.appendChild(ov);
+  ov.onclick = e => { if (e.target === ov) closeLiveView(); };
+  $(".lb-x", ov).onclick = closeLiveView;
+  document.addEventListener("keydown", liveKeys);
+
+  const video = $("#livevid", ov);
+  const state = $("#livestate", ov);
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/api/live/ws?cam=${cam.id}&token=${encodeURIComponent(TOKEN)}`);
+  LIVE_WS = ws;
+  ws.binaryType = "arraybuffer";
+  let ms = null, sb = null;
+  const queue = [];
+
+  const feed = () => {
+    if (!sb || sb.updating || !queue.length) return;
+    try { sb.appendBuffer(queue.shift()); } catch {}
+    // stay near the live edge if we drift behind
+    if (video.buffered.length) {
+      const end = video.buffered.end(video.buffered.length - 1);
+      if (end - video.currentTime > 3) video.currentTime = end - 0.5;
+    }
+  };
+
+  ws.onopen = () => {
+    // go2rtc MSE handshake: we announce the codecs the browser can play
+    ws.send(JSON.stringify({ type: "mse",
+      value: "avc1.640029,avc1.64002A,avc1.640033,hvc1.1.6.L153.B0,mp4a.40.2,mp4a.40.5,opus" }));
+    state.textContent = "starting stream…";
+  };
+  ws.onmessage = e => {
+    if (typeof e.data === "string") {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.type === "mse" && m.value) {
+        ms = new MediaSource();
+        video.src = URL.createObjectURL(ms);
+        ms.addEventListener("sourceopen", () => {
+          sb = ms.addSourceBuffer(m.value);
+          sb.mode = "segments";
+          sb.addEventListener("updateend", feed);
+          state.textContent = "";
+        });
+      } else if (m.type === "error") {
+        state.textContent = "stream error — check the camera's RTSP source";
+      }
+    } else {
+      queue.push(e.data);
+      feed();
+    }
+  };
+  ws.onerror = () => { state.textContent = "connection failed"; };
+  ws.onclose = () => { if ($("#liveview")) state.textContent = state.textContent || "disconnected"; };
 }
 
 function detailHTML() {
@@ -782,6 +1025,7 @@ function detailHTML() {
       ${a.label ? `<p class="k" style="margin:10px 0 0">Detected: ${esc(a.label)}</p>` : ""}
       <div class="actions">${acts}
         <button class="btn" data-act="new" ${a.status === "new" ? "disabled" : ""}>Reopen</button>
+        ${LIVE_CAMS[a.camera] ? '<button class="btn dark" id="livebtn">● Live view</button>' : ""}
         ${a.external_url ? `<a class="btn" href="${esc(a.external_url)}" target="_blank" rel="noopener">Open in source</a>` : ""}
         <button class="btn" id="copylink">Copy link</button>
       </div>
@@ -793,20 +1037,18 @@ function detailHTML() {
 function startCarousel() {
   clearInterval(dash.media.timer);
   const a = dash.selected;
-  if (!a || !(dash.media.both || dash.media.mode === "images") || !(a.images || []).length) return;
-  if (a.images.length < 2) return;
+  if (!a || !(dash.media.both || dash.media.mode === "images")) return;
+  const frames = carFrames(a);
+  if (frames.length < 2) return;
   // no clip but a burst of scraped frames -> play them fast so the sequence
   // reads like a video; otherwise keep the relaxed slideshow pace
-  const videoLike = !(a.clip_path || a.clip_url) && a.images.length > 3;
+  const videoLike = !(a.clip_path || a.clip_url) && frames.length > 3;
   dash.media.timer = setInterval(() => {
     if (!location.hash.startsWith("#/dashboard") && location.hash !== "") return clearInterval(dash.media.timer);
-    dash.media.idx = (dash.media.idx + 1) % a.images.length;
-    const img = $("#carimg");
-    if (!img) return clearInterval(dash.media.timer);
-    img.src = a.images[dash.media.idx];
-    $$(".carousel-nav span").forEach((s, j) => s.classList.toggle("on", j === dash.media.idx));
-    const cnt = $("#carcount");
-    if (cnt) cnt.textContent = `${dash.media.idx + 1} / ${a.images.length}`;
+    if (!$("#carimg") && !$("#lbimg")) return clearInterval(dash.media.timer);
+    if (dash.media.paused) return;        // user paused / is picking a frame
+    dash.media.idx = (dash.media.idx + 1) % frames.length;
+    syncCarUI();
   }, videoLike ? 250 : 2200);
 }
 
@@ -841,18 +1083,23 @@ async function dashboardView() {
     } catch (e) { toast("Alert not found or not visible to you", true); }
   }
   if (!dash.items.length && !dash.counts.new) {
-    shell("dashboard", `<p class="hint">Loading…</p>`);
+    shell("dashboard", skelDashHTML());
     await loadAlerts(true);
   }
   if (dash.sites === null) {
     try { dash.sites = await api("/api/sites"); } catch { dash.sites = []; }
   }
+  try {
+    const cams = await api("/api/live/cameras");
+    LIVE_CAMS = {};
+    cams.forEach(c => { if (c.enabled) LIVE_CAMS[c.name] = c; });
+  } catch {}
   shell("dashboard", `
     <div class="dash">
       <div id="queue">${queueHTML()}</div>
       <div class="dashright">
         <div id="tabsbar">${tabsHTML()}</div>
-        ${dash.filtersOpen ? `<div id="filterpanel">${filterPanelHTML()}</div>` : ""}
+        ${dash.filtersOpen ? `<div class="fpanchor"><div id="filterpanel">${filterPanelHTML()}</div></div>` : ""}
         <div id="detail">${detailHTML()}</div>
       </div>
     </div>`);
@@ -905,6 +1152,9 @@ function stopAlertStream() {
 function wireTabs() {
   $$("[data-tab]").forEach(b => b.onclick = async () => {
     dash.tab = b.dataset.tab;
+    dash.filters = emptyFilters();   // filters belong to the tab they were set on
+    dash.filtersOpen = false;
+    dash.page = 1;
     await loadAlerts(true); dashboardView();
   });
   const tf = $("#togglefilters");
@@ -923,8 +1173,10 @@ function readFilterInputs() {
 function wireDash(queueOnly = false) {
   wireTabs();
   $$(".qitem").forEach(b => b.onclick = () => {
+    closeLightbox();
+    closeLiveView();
     dash.selected = dash.items.find(a => a.id === +b.dataset.id);
-    dash.media = { mode: null, idx: 0, timer: dash.media.timer };
+    dash.media = { mode: null, idx: 0, timer: dash.media.timer, paused: false };
     $("#detail").innerHTML = detailHTML();
     wireDash(); startCarousel(); redrawQueue();
   });
@@ -953,10 +1205,33 @@ function wireDash(queueOnly = false) {
   };
   if (queueOnly) return;
   // filter panel controls
+  const fsite = $("#f_site");
+  if (fsite) {
+    const fillCams = async () => {
+      const sel = $("#f_camera");
+      if (!sel) return;
+      if (!fsite.value) {
+        sel.innerHTML = '<option value="">Pick a site first</option>';
+        sel.disabled = true;
+        return;
+      }
+      sel.disabled = false;
+      const keep = dash.filters.camera;
+      sel.innerHTML = '<option value="">All cameras</option>';
+      try {
+        const cams = await api(`/api/alerts/cameras?site_id=${fsite.value}`);
+        sel.innerHTML = '<option value="">All cameras</option>'
+          + cams.map(c => `<option ${c === keep ? "selected" : ""}>${esc(c)}</option>`).join("");
+      } catch {}
+    };
+    fsite.onchange = fillCams;
+    if (fsite.value) fillCams();   // site already selected when the panel opened
+  }
   const fsearch = $("#f_search");
   if (fsearch) fsearch.onclick = async () => {
     readFilterInputs();
     dash.page = 1;
+    dash.filtersOpen = false;   // panel closes on search; the Filters button stays highlighted
     try { await loadAlerts(true); } catch (e) { return toast(e.message, true); }
     dashboardView();
   };
@@ -981,7 +1256,7 @@ function wireDash(queueOnly = false) {
         const stillHere = fresh.find(x => x.id === updated.id);
         dash.selected = (!stillHere && (fresh[idx] || fresh[idx - 1])) ||
                         (stillHere && (fresh[idx + 1] || stillHere)) || fresh[0] || null;
-        dash.media = { mode: null, idx: 0, timer: dash.media.timer };
+        dash.media = { mode: null, idx: 0, timer: dash.media.timer, paused: false };
       } else {
         dash.selected = updated;
       }
@@ -1000,17 +1275,17 @@ function wireDash(queueOnly = false) {
     $("#media").innerHTML = mediaHTML(dash.selected);
     wireDash(); startCarousel();
   });
-  $$("[data-car]").forEach(b => b.onclick = () => {
-    const imgs = dash.selected.images;
-    dash.media.idx = (dash.media.idx + +b.dataset.car + imgs.length) % imgs.length;
-    $("#media").innerHTML = mediaHTML(dash.selected);
-    wireDash(); startCarousel();
-  });
-  $$("[data-dot]").forEach(s => s.onclick = () => {
-    dash.media.idx = +s.dataset.dot;
-    $("#media").innerHTML = mediaHTML(dash.selected);
-    wireDash(); startCarousel();
-  });
+  $$("[data-car]").forEach(b => b.onclick = () => stepFrame(+b.dataset.car));
+  const scrub = $("#carscrub");
+  if (scrub) scrub.oninput = () => { dash.media.paused = true; dash.media.idx = +scrub.value; syncCarUI(); };
+  const playbtn = $("#carplay");
+  if (playbtn) playbtn.onclick = togglePlay;
+  const carimg = $("#carimg");
+  if (carimg) carimg.onclick = () => openLightbox();   // click a snapshot -> enlarged slideshow
+  const trigimg = $("#trigimg");
+  if (trigimg) trigimg.onclick = () => openLightbox(dash.selected.images[0]);
+  const lv = $("#livebtn");
+  if (lv) lv.onclick = () => openLiveView(LIVE_CAMS[dash.selected.camera]);
   const cl = $("#copylink");
   if (cl) cl.onclick = () => {
     navigator.clipboard.writeText(`${location.origin}/#/alerts/${dash.selected.id}`);
@@ -1022,6 +1297,7 @@ function wireDash(queueOnly = false) {
 
 // ------------------------------------------------------------------ sites
 async function sitesView() {
+  shell("sites", skelTableHTML());
   const sites = await api("/api/sites");
   const admin = ME.role === "admin";
   const canEdit = admin || ME.role === "manager";
@@ -1040,13 +1316,37 @@ async function sitesView() {
         <td>${s.teams.map(t => `<span class="chip">${esc(t.name)}</span>`).join(" ")}</td>
         <td>
           <button class="iconbtn" data-view2="${s.id}" title="View">${ICONS.eye}</button>
+          <button class="iconbtn" data-cams="${s.id}" data-cname="${esc(s.name)}" title="Cameras">${ICONS.cam}</button>
           ${canEdit ? `<a class="iconbtn" href="#/sites/${s.id}/edit" title="Edit" onclick="event.stopPropagation()">${ICONS.pen}</a>` : ""}
           ${admin ? `<button class="iconbtn" data-del="${s.id}" title="Delete">${ICONS.bin}</button>` : ""}
         </td>
       </tr>`).join("") || '<tr><td colspan="6"><div class="empty-state">No sites yet.</div></td></tr>'}</tbody></table></div>
     ${canSeeKeys() ? '<p class="hint" style="margin-top:12px">Incoming payloads match a site case-insensitively, with underscores read as spaces — <code class="ep">10th_street</code> matches “10th Street”.</p>' : ""}`);
+  // live-camera registry so the camera list can offer "Live" buttons
+  try {
+    const lc = await api("/api/live/cameras");
+    LIVE_CAMS = {};
+    lc.forEach(c => { if (c.enabled) LIVE_CAMS[c.name] = c; });
+  } catch {}
   $$("[data-view]").forEach(r => r.onclick = () => openSiteModal(+r.dataset.view));
   $$("[data-view2]").forEach(b => b.onclick = e => { e.stopPropagation(); openSiteModal(+b.dataset.view2); });
+  $$("[data-cams]").forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    let cams = [];
+    try { cams = await api(`/api/alerts/cameras?site_id=${b.dataset.cams}`); }
+    catch (err) { return toast(err.message, true); }
+    const rows = cams.map(c => `
+      <div class="camrow">
+        <span>${esc(c)}</span>
+        ${LIVE_CAMS[c] ? `<button class="btn sm dark" data-golive="${esc(c)}">● Live</button>`
+                       : '<span class="hint">no live stream</span>'}
+      </div>`).join("");
+    const m = floatBox(`Cameras — ${b.dataset.cname}`, `
+      ${rows || '<div class="empty-state">No cameras have alerted for this site yet.</div>'}
+      <p class="hint" style="margin:12px 0 0">Cameras appear here once they've sent at least one alert. Live streams are configured in Settings → Live cameras.</p>
+    `, { width: 560 });
+    $$("[data-golive]", m.el).forEach(lb => lb.onclick = () => openLiveView(LIVE_CAMS[lb.dataset.golive]));
+  });
   $$("[data-del]").forEach(b => b.onclick = async e => {
     e.stopPropagation();
     if (!await confirmBox("Delete this site? Its alerts are kept but unlinked.", { okLabel: "Delete site" })) return;
@@ -1154,6 +1454,7 @@ async function siteEditView(id) {
 
 // ------------------------------------------------------------------ templates page
 async function templatesView() {
+  shell("templates", skelTableHTML(4));
   const [schTpls, formTpls, sites] = await Promise.all([
     api("/api/templates/schedules"), api("/api/templates/forms"), api("/api/sites"),
   ]);
@@ -1171,7 +1472,7 @@ async function templatesView() {
               <div style="display:flex;gap:4px">
                 ${canEdit ? `<button class="iconbtn" data-esch="${t.id}" title="Edit">${ICONS.pen}</button>
                 <button class="iconbtn" data-dsch="${t.id}" title="Delete">${ICONS.bin}</button>` : ""}
-                <button class="btn sm" data-apply="${t.id}">Select site</button>
+                <button class="btn sm" data-apply="${t.id}">Apply to sites</button>
               </div></div>
             <div class="schwrap">${schGridHTML(t.grid, { mini: true })}</div>
           </div>`).join("") || '<div class="empty-state">No schedule templates yet.</div>'}
@@ -1279,14 +1580,35 @@ async function templatesView() {
   });
   $$("[data-apply]").forEach(b => b.onclick = () => {
     const t = schTpls.find(x => x.id === +b.dataset.apply);
-    const m = modal(`Apply “${t.name}” to a site`, `
-      <label class="f"><span>Site</span><select id="pick">${sites.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select></label>
-      <button class="btn primary" id="go">Apply schedule</button>`);
+    const m = modal(`Apply “${t.name}” to sites`, `
+      ${sitePickerHTML("appsites", "Sites that get this schedule")}
+      <p class="hint" style="margin:4px 0 0">Each selected site's current schedule is replaced by this template.</p>
+      <div class="modal-actions">
+        <button class="btn" id="selall">Select all sites</button>
+        <button class="btn primary" id="go">Apply schedule</button>
+      </div>`);
+    let picker = wirePicker($("#appsites", m.el), sites, []);
+    $("#selall", m.el).onclick = () => {
+      picker = wirePicker($("#appsites", m.el), sites, sites.map(s => s.id));
+    };
     $("#go", m.el).onclick = async () => {
-      try {
-        await api(`/api/sites/${$("#pick", m.el).value}/schedule`, { method: "PUT", body: JSON.stringify({ grid: t.grid }) });
-        m.close(); toast("Schedule applied");
-      } catch (e) { toast(e.message, true); }
+      const ids = picker.get();
+      if (!ids.length) return toast("Pick at least one site", true);
+      const btn = $("#go", m.el);
+      btn.disabled = true;
+      let ok = 0, failed = [];
+      for (const id of ids) {
+        try {
+          await api(`/api/sites/${id}/schedule`, { method: "PUT", body: JSON.stringify({ grid: t.grid }) });
+          ok++;
+        } catch {
+          const s = sites.find(x => x.id === id);
+          failed.push(s ? s.name : id);
+        }
+      }
+      m.close();
+      if (failed.length) toast(`Applied to ${ok} site(s) — failed for: ${failed.join(", ")}`, true);
+      else toast(`Schedule applied to ${ok} site${ok === 1 ? "" : "s"}`);
     };
   });
   $$("[data-vform]").forEach(b => b.onclick = () => formEditor(formTpls.find(t => t.id === +b.dataset.vform), true));
@@ -1302,6 +1624,7 @@ async function templatesView() {
 
 // ------------------------------------------------------------------ teams
 async function teamsView() {
+  shell("teams", skelTableHTML(4));
   const admin = ME.role === "admin";
   const [teams, sites, users] = await Promise.all([
     api("/api/teams"),
@@ -1483,6 +1806,7 @@ function wireTeamCard(t) {
 const UFILTER = { q: "", role: "all" };
 
 async function usersView() {
+  shell("users", skelTableHTML(8));
   const [users, teams] = await Promise.all([api("/api/users"), api("/api/teams")]);
   const counts = { all: users.length };
   ROLES.forEach(([v]) => counts[v] = users.filter(u => u.role === v).length);
@@ -1645,6 +1969,20 @@ async function settingsView() {
         </div>
         <p class="hint" style="margin-top:10px">PNG, SVG, JPG or WebP. Every upload is kept, so you can switch back anytime.</p>
       </div></div>
+    <div class="card" style="margin-bottom:16px"><div class="hd"><span class="k">Live cameras (go2rtc)</span></div>
+      <div class="bd">
+        <p class="hint" style="margin-top:0">Map an alert's camera name to an RTSP source and a <b>● Live view</b> button appears on its alerts.
+        The name must match the alert's camera <b>exactly</b> (start typing to pick from cameras seen in the last 7 days).
+        For Frigate cameras use its restream: <code class="ep">rtsp://&lt;frigate-host&gt;:8554/&lt;camera_config_name&gt;</code> — no camera credentials needed.</p>
+        <datalist id="camnames"></datalist>
+        <div id="camlist"><span class="hint">Loading…</span></div>
+        <div class="camrow camadd">
+          <input type="text" id="nc_name" list="camnames" placeholder="Camera name (exact match)">
+          <input type="text" id="nc_url" placeholder="rtsp://…">
+          <span></span>
+          <button class="btn sm primary" id="nc_add">Add</button>
+        </div>
+      </div></div>
     <div class="card"><div class="hd"><span class="k">Webhook endpoints</span></div>
       <div class="bd">
         <p style="margin-top:0">The site name in each payload is matched case-insensitively, with underscores read as spaces. Field mappings per source live in <code class="ep">backend/app/routers/webhooks.py</code> (parse_actuate / parse_frigate / parse_smtp / parse_ftp).</p>
@@ -1735,6 +2073,47 @@ async function settingsView() {
       BRAND = await api("/api/settings/branding");
       toast("Logo uploaded & active");
       render();   // full refresh so it shows everywhere at once
+    } catch (e) { toast(e.message, true); }
+  };
+
+  // ---- live cameras admin ----
+  const drawCams = async () => {
+    try {
+      const [cams, names] = await Promise.all([api("/api/live/cameras"), api("/api/live/camera-names")]);
+      $("#camnames").innerHTML = names.map(n => `<option value="${esc(n)}">`).join("");
+      $("#camlist").innerHTML = cams.map(c => `
+        <div class="camrow" data-cid="${c.id}">
+          <input type="text" class="c_name" value="${esc(c.name)}" list="camnames">
+          <input type="text" class="c_url" value="${esc(c.stream_url || "")}">
+          <label class="hint" style="display:flex;align-items:center;gap:5px"><input type="checkbox" class="c_en" ${c.enabled ? "checked" : ""}>on</label>
+          <span style="display:flex;gap:4px">
+            <button class="btn sm" data-csave="${c.id}">Save</button>
+            <button class="iconbtn" data-cdel="${c.id}" title="Delete">${ICONS.bin}</button>
+          </span>
+        </div>`).join("") || '<p class="hint">No cameras mapped yet.</p>';
+      $$("[data-csave]").forEach(b => b.onclick = async () => {
+        const row = b.closest(".camrow");
+        try {
+          await api(`/api/live/cameras/${row.dataset.cid}`, { method: "PUT", body: JSON.stringify({
+            name: $(".c_name", row).value, stream_url: $(".c_url", row).value,
+            enabled: $(".c_en", row).checked }) });
+          toast("Camera saved"); drawCams();
+        } catch (e) { toast(e.message, true); }
+      });
+      $$("[data-cdel]").forEach(b => b.onclick = async () => {
+        if (!await confirmBox("Remove this live camera mapping?", { okLabel: "Remove" })) return;
+        try { await api(`/api/live/cameras/${b.dataset.cdel}`, { method: "DELETE" }); drawCams(); }
+        catch (e) { toast(e.message, true); }
+      });
+    } catch { $("#camlist").innerHTML = '<span class="hint">Could not load cameras.</span>'; }
+  };
+  drawCams();
+  $("#nc_add").onclick = async () => {
+    try {
+      await api("/api/live/cameras", { method: "POST", body: JSON.stringify({
+        name: $("#nc_name").value, stream_url: $("#nc_url").value }) });
+      $("#nc_name").value = ""; $("#nc_url").value = "";
+      toast("Camera added"); drawCams();
     } catch (e) { toast(e.message, true); }
   };
 }

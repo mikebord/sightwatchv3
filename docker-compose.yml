@@ -29,6 +29,10 @@ services:
       # Frigate media download (fixes login-walled snapshot/clip links):
       FRIGATE_URL: ${FRIGATE_URL:-}
       FRIGATE_URL2: ${FRIGATE_URL2:-}   # secondary server — its webhook adds ?server=2
+      FRIGATE_URL3: ${FRIGATE_URL3:-}   # test mini PC - webhook adds ?server=3
+      FRIGATE_URL4: ${FRIGATE_URL4:-}   # test-2-dell - webhook adds ?server=4
+      FRIGATE_RTSP: ${FRIGATE_RTSP:-}   # restream base override, e.g. rtsp://host:18554 (default: api host :8554)
+      FRIGATE_RTSP2: ${FRIGATE_RTSP2:-}
       FRIGATE_USER: ${FRIGATE_USER:-}
       FRIGATE_PASSWORD: ${FRIGATE_PASSWORD:-}
       FRIGATE_VERIFY_SSL: ${FRIGATE_VERIFY_SSL:-0}
@@ -36,10 +40,18 @@ services:
       ACTUATE_PASSWORD: ${ACTUATE_PASSWORD:-}
       ACTUATE_MAX_FRAMES: ${ACTUATE_MAX_FRAMES:-40}
       DATA_DIR: /data
+      GO2RTC_URL: http://go2rtc:1984
     volumes:
       - appdata:/data           # uploaded clips, snapshots and the custom logo
     ports:
       - "${APP_PORT:-7556}:8000"
+
+  go2rtc:
+    # live-view streaming engine (RTSP -> browser). NO published ports on
+    # purpose: only the app container talks to it, and browsers get streams
+    # through the app's authenticated /api/live/ws proxy.
+    image: alexxit/go2rtc:latest
+    restart: unless-stopped
 
   smtp-bridge:
     # Optional: turns a mail inbox into SMTP alerts.

@@ -87,6 +87,7 @@ textarea{min-height:64px;resize:vertical}
 .chip.src-ftp{color:#8A5A12;border-color:#EBDCC0;background:#FBF4E5}
 .chip.src-actuate{color:#155E85;border-color:#C8E0EC;background:#EDF6FB}
 .chip.src-frigate{color:#1F6B4E;border-color:#C7E4D6;background:#ECF7F1}
+.chip.src-deepstream{color:#9A2F2F;border-color:#EBC9C9;background:#FBEDED}
 .chip.offschedule{color:var(--amber);border-color:#EBDCC0;background:#FBF4E5}
 .chip.st-new{color:var(--alert);border-color:#EFD0CC;background:#FBEFED}
 .chip.st-incident{color:#fff;background:var(--alert);border-color:var(--alert)}
@@ -140,6 +141,20 @@ textarea{min-height:64px;resize:vertical}
 .qsearch{padding:10px;border-bottom:1px solid var(--line)}
 .qsearch input{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel-2)}
 
+/* ---- skeleton loading placeholders ---- */
+.skel{background:linear-gradient(90deg,#E8EAEE 25%,#F4F5F7 50%,#E8EAEE 75%);background-size:200% 100%;animation:skel 1.1s linear infinite;border-radius:7px}
+@keyframes skel{from{background-position:200% 0}to{background-position:-200% 0}}
+
+/* ---- site cameras modal ---- */
+.camrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line)}
+.camrow:last-of-type{border-bottom:none}
+
+/* ---- filter panel: overlays the player instead of pushing it down ---- */
+.fpanchor{position:relative;height:0;margin:-7px 0;z-index:35}
+.fpanchor #filterpanel{position:absolute;top:0;left:0;right:0}
+.fpanchor .filterpanel{box-shadow:0 12px 34px rgba(16,20,26,.18);transform-origin:top;animation:fpopen .18s ease-out}
+@keyframes fpopen{from{opacity:0;transform:scaleY(.85) translateY(-8px)}to{opacity:1;transform:none}}
+
 /* ---- filter panel ---- */
 .filterpanel .bd{padding:14px 16px 16px}
 .filterpanel .fphead{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
@@ -159,12 +174,37 @@ textarea{min-height:64px;resize:vertical}
 .player{background:#0C0E12;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;width:85%;margin:14px auto 0;border-radius:12px}
 .player.rounded{border-radius:12px}
 .player video,.player img{width:100%;height:100%;object-fit:contain}
-.carousel-nav{position:absolute;inset:auto 0 10px 0;display:flex;gap:6px;justify-content:center}
-.carousel-count{position:absolute;right:10px;bottom:10px;background:rgba(12,14,18,.65);color:#fff;font:500 11px var(--mono);letter-spacing:.06em;padding:4px 8px;border-radius:6px}
-.carousel-nav span{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.35);cursor:pointer}
-.carousel-nav span.on{background:#fff}
-.car-arrow{position:absolute;top:50%;transform:translateY(-50%);border:none;background:rgba(12,14,18,.55);color:#fff;width:34px;height:44px;border-radius:8px;font-size:18px}
+.car-arrow{position:absolute;top:50%;transform:translateY(-50%);border:none;background:rgba(12,14,18,.55);color:#fff;width:34px;height:44px;border-radius:8px;font-size:18px;z-index:2}
 .car-arrow.l{left:10px}.car-arrow.r{right:10px}
+#carimg{cursor:zoom-in}
+
+/* ---- slideshow transport bar (play/pause + frame scrubber) ---- */
+.carbar{position:absolute;left:12px;right:12px;bottom:10px;display:flex;gap:10px;align-items:center;background:rgba(12,14,18,.62);border-radius:8px;padding:6px 12px;z-index:2}
+.carplay{background:none;border:none;color:#fff;padding:2px;display:flex;flex:0 0 auto}
+.carplay svg{width:14px;height:14px}
+.carbar input[type=range]{flex:1;height:4px;accent-color:var(--brand);cursor:pointer;margin:0}
+.carcount{font:500 11px var(--mono);color:#fff;letter-spacing:.05em;flex:0 0 auto}
+
+/* ---- lightbox: enlarged snapshot, wheel-zoom + drag-pan ---- */
+.lightbox{position:fixed;inset:0;background:rgba(8,10,14,.9);z-index:80;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.lightbox img{width:min(1500px,94vw);max-height:90vh;object-fit:contain;border-radius:8px;cursor:grab;touch-action:none;user-select:none}
+#trigimg{cursor:zoom-in}
+.trigtag{position:absolute;top:10px;left:10px;background:var(--brand);color:#fff;font:600 10px var(--mono);letter-spacing:.1em;text-transform:uppercase;padding:4px 8px;border-radius:6px;z-index:2}
+.lightbox .lb-x{position:absolute;top:12px;right:20px;background:none;border:none;color:#fff;font-size:34px;line-height:1;z-index:3}
+.lightbox .lb-x:hover{color:var(--brand)}
+.lightbox .carbar.lbbar{left:50%;right:auto;transform:translateX(-50%);bottom:22px;width:min(620px,86vw)}
+
+/* ---- live view ---- */
+.livewrap{display:flex;flex-direction:column;gap:10px;width:min(1500px,94vw)}
+.livewrap video{width:100%;max-height:84vh;background:#000;border-radius:10px}
+.livehdr{color:#fff;font-size:12.5px;letter-spacing:.08em;display:flex;align-items:center;gap:8px}
+.livedot{width:9px;height:9px;border-radius:50%;background:var(--alert);animation:blinklive 1.2s infinite}
+@keyframes blinklive{50%{opacity:.35}}
+
+/* ---- live cameras admin (settings) ---- */
+.camrow{display:grid;grid-template-columns:1.1fr 1.6fr auto auto;gap:8px;align-items:center;margin-bottom:8px}
+.camrow.camadd{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+@media(max-width:900px){.camrow{grid-template-columns:1fr 1fr}}
 .detail .meta{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 .detail .meta .site{font:600 17px var(--display);color:var(--brand);background:none;border:none;padding:0;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}

@@ -115,6 +115,23 @@ def list_alerts(
     }
 
 
+@router.get("/cameras", response_model=list)
+def site_cameras(site_id: int, db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)):
+    """Distinct camera names that have alerted for a site (team-scoped)."""
+    if user.role not in (Role.admin, Role.it):
+        team_ids = user.team_ids
+        if not team_ids:
+            return []
+        allowed = [r.site_id for r in
+                   db.query(team_sites.c.site_id).filter(team_sites.c.team_id.in_(team_ids))]
+        if site_id not in allowed:
+            return []
+    rows = (db.query(Alert.camera).filter(Alert.site_id == site_id, Alert.camera != "")
+            .distinct().order_by(Alert.camera).all())
+    return [r.camera for r in rows]
+
+
 @router.get("/stream")
 async def stream(token: str, request: Request):
     """SSE: pings connected dashboards the moment an alert lands or its media
