@@ -588,6 +588,13 @@ function shell(active, contentHTML) {
     <div class="topbar">
       <div class="clock mono" id="nyclock">${nyNow()}</div>
       <div class="topbar-right">
+        <div class="statwrap" id="hwrap" hidden>
+          <button class="btn sm hbtn" id="hbtn" title="Camera health (Sight Watch VMS)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            <span id="hlabel">Cameras</span>
+          </button>
+          <div class="statdrop" id="hdrop" hidden></div>
+        </div>
         <div class="statwrap" id="statwrap" hidden>
           <button class="btn sm" id="statbtn" title="Site connectivity">
             <span class="sdot" id="statdot"></span><span id="statlabel">Sites</span>
@@ -624,6 +631,7 @@ function shell(active, contentHTML) {
     ${contentHTML}</main>`;
   wireBell();
   wireSiteStatus();
+  wireHealth();
   wireUserMenu();
   startClock();
   $("#collapse").onclick = () => {
@@ -2432,6 +2440,71 @@ async function healthView() {
   $("#hrefresh").onclick = () => healthView();
   draw();
 }
+// Top bar button: blinks red with the number of cameras whose picture has a problem; a pop-up names each new one.
+let HEALTH = { cams: [], known: null, configured: false }, HEALTH_TIMER = null;
+const hkey = c => `${c.box}/${c.camera}`;
+async function refreshHealth() {
+  let d;
+  try { d = await api("/api/fleet/health"); } catch { return; }
+  HEALTH.configured = !!d.configured;
+  HEALTH.cams = (d.cameras || []).filter(c => HEALTH_BAD.includes(c.status)).sort((a, b) => (b.since || 0) - (a.since || 0));
+  const now = new Set(HEALTH.cams.map(hkey));
+  if (HEALTH.known) HEALTH.cams.filter(c => !HEALTH.known.has(hkey(c))).forEach(healthPopup);  // not on the first load
+  HEALTH.known = now;
+  paintHealth();
+}
+function paintHealth() {
+  const wrap = $("#hwrap");
+  if (!wrap) return;
+  wrap.hidden = !HEALTH.configured;
+  const n = HEALTH.cams.length;
+  $("#hbtn").classList.toggle("bad", n > 0);
+  $("#hlabel").textContent = n ? `${n} camera${n > 1 ? "s" : ""}` : "Cameras OK";
+  const drop = $("#hdrop");
+  if (!drop.hidden) drop.innerHTML = healthListHTML();
+}
+function healthListHTML() {
+  const rows = HEALTH.cams.map((c, i) => `
+    <button class="statitem" data-hi="${i}"><span class="sdot down"></span>
+      <span style="flex:1;min-width:0;text-align:left"><b>${esc(c.camera)}</b><br><span class="hint">${esc(c.site)}</span></span>
+      <span class="hint mono" style="text-align:right">${esc(HEALTH_LABEL[c.status] || c.status)}<br>${agoTxt(c.since)}</span>
+    </button>`).join("");
+  const page = ["admin", "it", "manager"].includes(ME.role) ? '<a class="statitem hint" href="#/health" style="font-size:12px">All cameras…</a>' : "";
+  return (rows || '<div class="statitem hint" style="cursor:default">Every camera picture looks healthy.</div>') + page;
+}
+function healthPopup(c) {
+  let box = $("#hpops");
+  if (!box) document.body.append(box = Object.assign(document.createElement("div"), { id: "hpops", className: "hpops" }));
+  const el = Object.assign(document.createElement("div"), { className: "hpop" });
+  el.innerHTML = `<button class="x" aria-label="Close">×</button><b>${esc(HEALTH_LABEL[c.status] || c.status)}</b><div>${esc(c.camera)}</div><div class="hint">${esc(c.site)}</div>`;
+  el.onclick = e => { el.remove(); if (!e.target.closest(".x")) healthModal(c); };
+  box.append(el);
+  setTimeout(() => el.remove(), 20000);
+}
+function wireHealth() {
+  paintHealth();
+  const btn = $("#hbtn"), drop = $("#hdrop");
+  btn.onclick = e => {
+    e.stopPropagation();
+    drop.hidden = !drop.hidden;
+    if (!drop.hidden) {
+      drop.innerHTML = healthListHTML();
+      document.addEventListener("click", () => { drop.hidden = true; }, { once: true });
+    }
+  };
+  drop.onclick = e => {
+    const b = e.target.closest("[data-hi]");
+    if (!b) return;
+    e.stopPropagation();
+    drop.hidden = true;
+    healthModal(HEALTH.cams[+b.dataset.hi]);
+  };
+  if (!HEALTH_TIMER) {
+    refreshHealth();
+    HEALTH_TIMER = setInterval(() => { if (ME) refreshHealth(); else { clearInterval(HEALTH_TIMER); HEALTH_TIMER = null; HEALTH.known = null; } }, 30000);
+  }
+}
+
 function healthModal(c) {
   const bad = HEALTH_BAD.includes(c.status);
   const pics = [["now", "Now"], ["ref", "Normal view"], ...(bad ? [["evidence", "When the problem began"]] : [])];

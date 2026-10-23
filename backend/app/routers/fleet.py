@@ -4,7 +4,7 @@ The platform server calls the Sight Watch VMS API with its own read-only key, so
   WATCHER_URL    e.g. https://sw-fleet-mgmt.tail3a6d45.ts.net (or http://127.0.0.1:8766 on the same server)
   WATCHER_TOKEN  an app token (fwa_...) of a read-only Sight Watch VMS account (role technician, sites *)
   WATCHER_PUBLIC_URL  the address people open in a browser, when WATCHER_URL is a local one
-Only admins, IT and managers see it.
+Only admins, IT and managers see the Fleet page; every signed-in user gets camera health (the top bar button).
 """
 import json
 import os
@@ -16,13 +16,14 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
-from ..auth import require_manager
+from ..auth import get_current_user, require_manager
 
 router = APIRouter(prefix="/api/fleet", tags=["fleet"])
 WATCHER_URL = os.getenv("WATCHER_URL", "").rstrip("/")
 WATCHER_TOKEN = os.getenv("WATCHER_TOKEN", "")
 WATCHER_PUBLIC_URL = os.getenv("WATCHER_PUBLIC_URL", "").rstrip("/") or WATCHER_URL  # for links in browsers
 _cache = {"at": 0.0, "data": None}
+_hcache = {"at": 0.0, "data": None}
 
 
 def _get(path, raw=False):
@@ -58,11 +59,13 @@ def fleet():
     return data
 
 
-@router.get("/health", dependencies=[Depends(require_manager)])
+@router.get("/health", dependencies=[Depends(get_current_user)])
 def camera_health():
     """Every camera's picture health: site (the name alerts use), box, camera, status, since, reason, last check."""
     if not (WATCHER_URL and WATCHER_TOKEN):
         return {"configured": False}
+    if _hcache["data"] and time.time() - _hcache["at"] < 20:  # every open dashboard polls this
+        return _hcache["data"]
     try:
         health = _get("/api/health")
     except Exception as e:
@@ -70,10 +73,11 @@ def camera_health():
     cams = [{"box": box, "camera": cam, "site": h.get("site") or box, "status": h.get("status"),
              "since": h.get("since"), "reason": h.get("reason", ""), "checked": h.get("checked")}
             for box, per in health.items() for cam, h in per.items()]
-    return {"configured": True, "watcher_url": WATCHER_PUBLIC_URL, "cameras": cams}
+    _hcache.update(at=time.time(), data={"configured": True, "watcher_url": WATCHER_PUBLIC_URL, "cameras": cams})
+    return _hcache["data"]
 
 
-@router.get("/health/{box}/{cam}/{what}.jpg", dependencies=[Depends(require_manager)])
+@router.get("/health/{box}/{cam}/{what}.jpg", dependencies=[Depends(get_current_user)])
 def camera_health_image(box: str, cam: str, what: str):
     """now = the camera's current picture, ref = what it normally shows, evidence = when the last problem began."""
     path = {"now": "latest.jpg?h=360", "ref": "health/ref.jpg", "evidence": "health/evidence.jpg"}.get(what)

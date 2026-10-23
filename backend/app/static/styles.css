@@ -401,3 +401,12 @@ code.ep{font:12px var(--mono);background:var(--panel-2);border:1px solid var(--l
 .mname{display:flex;align-items:center;gap:7px;min-width:0}
 .mname span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:900px){.monrow{grid-template-columns:1fr 1fr}}
+
+/* camera health button (Sight Watch VMS) */
+.hbtn.bad{color:#fff;background:var(--alert);border-color:var(--alert);animation:hblink 1.2s ease-in-out infinite}
+@keyframes hblink{50%{opacity:.45}}
+.hpops{position:fixed;right:18px;bottom:18px;z-index:90;display:flex;flex-direction:column;gap:8px}
+.hpop{position:relative;min-width:240px;max-width:320px;padding:10px 30px 10px 12px;background:#fff;border:1px solid var(--line);border-left:4px solid var(--alert);border-radius:10px;box-shadow:var(--shadow);cursor:pointer;animation:fpopen .2s}
+.hpop b{color:var(--alert)}
+.hpop .x{position:absolute;right:6px;top:4px;border:0;background:none;font-size:16px;color:var(--muted);cursor:pointer}
+@media (prefers-reduced-motion:reduce){.hbtn.bad{animation:none}}
