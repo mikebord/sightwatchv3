@@ -569,6 +569,7 @@ function shell(active, contentHTML) {
     ["sites", "Sites", ICONS.sites, true],
     ["templates", "Templates", ICONS.tpl, true],
     ["teams", "Teams", ICONS.teams, true],
+    ["fleet", "Fleet", ICONS.dash, ["admin", "it", "manager"].includes(ME.role)],
     ["users", "Users", ICONS.users, admin],
     ["settings", "Settings", ICONS.cog, admin],
   ].filter(l => l[3]);
@@ -2342,6 +2343,41 @@ async function settingsView() {
   };
 }
 
+// ------------------------------------------------------------------ fleet (Sight Watch VMS)
+const HEALTH_LABEL = { offline: "Frozen / no frames", blocked: "Blocked", blurred: "Blurred", moved: "Moved", partial: "Partly blocked" };
+const agoTxt = t => { if (!t) return ""; const m = Math.round((Date.now() / 1000 - t) / 60); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+async function fleetView() {
+  shell("fleet", skelTableHTML(5));
+  let d;
+  try { d = await api("/api/fleet"); }
+  catch (e) { shell("fleet", `<div class="pagehead"><div><h1>Fleet</h1></div></div><div class="card"><div class="bd">${esc(e.message)}</div></div>`); return; }
+  if (!d.configured) {
+    shell("fleet", `<div class="pagehead"><div><h1>Fleet</h1><div class="sub">Mini PCs from Sight Watch VMS</div></div></div>
+      <div class="card"><div class="bd">Not connected. Set <code class="ep">WATCHER_URL</code> and <code class="ep">WATCHER_TOKEN</code> on the server.</div></div>`);
+    return;
+  }
+  const up = d.boxes.filter(b => b.ok).length, down = d.boxes.reduce((n, b) => n + (b.cameras_down || []).length, 0);
+  shell("fleet", `
+    <div class="pagehead">
+      <div><h1>Fleet</h1><div class="sub">Mini PCs and cameras from Sight Watch VMS · ${up}/${d.boxes.length} boxes up · ${down} cameras without frames · ${d.problems.length} camera picture problems</div></div>
+      <button class="btn sm" id="fleetrefresh">Refresh</button>
+    </div>
+    <div class="card"><div class="hd"><span class="k">Boxes</span></div><div class="bd" style="padding:0;overflow:auto">
+      <table class="tbl"><thead><tr><th>Box</th><th>Site</th><th>Status</th><th>Frigate</th><th>CPU</th><th>Cameras</th><th>Without frames</th></tr></thead>
+      <tbody>${d.boxes.map(b => `<tr>
+        <td><b>${esc(b.box)}</b></td><td>${esc(b.site || "")}</td>
+        <td>${b.ok ? '<span class="chip up-up"><span class="sdot up"></span>Online</span>' : `<span class="chip up-down" title="${esc(b.error || "")}"><span class="sdot down"></span>Offline</span>`}</td>
+        <td>${esc(b.frigate_version || "")}</td><td>${b.cpu == null ? "" : b.cpu + " %"}</td><td>${b.ok ? b.cameras : ""}</td>
+        <td>${esc((b.cameras_down || []).join(", "))}</td></tr>`).join("")}</tbody></table></div></div>
+    <div class="card" style="margin-top:14px"><div class="hd"><span class="k">Camera picture problems</span></div><div class="bd" style="padding:0;overflow:auto">
+      ${d.problems.length ? `<table class="tbl"><thead><tr><th>Site</th><th>Camera</th><th>Problem</th><th>Since</th></tr></thead>
+      <tbody>${d.problems.map(p => `<tr><td>${esc(p.site)}</td><td><b>${esc(p.camera)}</b></td>
+        <td title="${esc(p.reason)}">${esc(HEALTH_LABEL[p.status] || p.status)}</td><td>${agoTxt(p.since)}</td></tr>`).join("")}</tbody></table>`
+        : '<div class="empty-state">Every camera picture looks healthy.</div>'}
+    </div></div>`);
+  $("#fleetrefresh").onclick = () => fleetView();
+}
+
 // ------------------------------------------------------------------ router
 async function render() {
   if (!ME) return loginView();
@@ -2355,6 +2391,7 @@ async function render() {
     if (h.startsWith("#/sites")) return await sitesView();
     if (h.startsWith("#/templates")) return await templatesView();
     if (h.startsWith("#/teams")) return await teamsView();
+    if (h.startsWith("#/fleet")) return ["admin", "it", "manager"].includes(ME.role) ? await fleetView() : await dashboardView();
     if (h.startsWith("#/users")) return ME.role === "admin" ? await usersView() : await dashboardView();
     if (h.startsWith("#/settings")) return ME.role === "admin" ? await settingsView() : await dashboardView();
     return await dashboardView();

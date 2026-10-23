@@ -26,6 +26,7 @@ class AlertSource(str, enum.Enum):
     actuate = "actuate"
     frigate = "frigate"
     deepstream = "deepstream"
+    watcher = "watcher"         # Sight Watch VMS (mini PC fleet): camera health, tailgating
 
 
 class AlertStatus(str, enum.Enum):

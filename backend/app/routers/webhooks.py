@@ -205,8 +205,25 @@ def parse_deepstream(p: dict) -> dict:
         "timestamp": p.get("timestamp") or "",
     }
 
+def parse_watcher(p: dict) -> dict:
+    """Sight Watch VMS (mini PC fleet manager) events, JSON:
+    {"type": "camera_health"|"tailgating"|..., "event": "problem"|"recovered", "status": "blocked",
+     "label": "Camera blocked", "site": <site name = the camera's site zone>, "box", "camera",
+     "message", "time": epoch seconds, "snapshot_base64": JPEG base64 (optional)}"""
+    return {
+        "site": p.get("site", ""),
+        "camera": p.get("camera", ""),
+        "label": p.get("label", "") or str(p.get("type", "")).replace("_", " ").capitalize(),
+        "message": p.get("message", ""),
+        "images": [p["snapshot_base64"]] if p.get("snapshot_base64") else [],
+        "clip_url": p.get("clip_url", ""),
+        "external_url": p.get("link", ""),
+        "timestamp": p.get("time") or "",
+    }
+
+
 PARSERS = {"actuate": parse_actuate, "frigate": parse_frigate,
-           "smtp": parse_smtp, "ftp": parse_ftp, "deepstream": parse_deepstream}
+           "smtp": parse_smtp, "ftp": parse_ftp, "deepstream": parse_deepstream, "watcher": parse_watcher}
 
 
 # ---------------------------------------------------------------------------
@@ -643,7 +660,7 @@ def save_upload(file, kind: str) -> str:
 @router.post("/{source}")
 async def ingest(source: str, request: Request, background: BackgroundTasks):
     if source not in AlertSource.__members__:
-        raise HTTPException(404, "Source must be smtp, ftp, actuate or frigate")
+        raise HTTPException(404, "Source must be smtp, ftp, actuate, frigate, deepstream or watcher")
     if WEBHOOK_TOKEN:
         supplied = request.query_params.get("token") or request.headers.get("X-Webhook-Token")
         if supplied != WEBHOOK_TOKEN:

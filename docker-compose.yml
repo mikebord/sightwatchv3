@@ -36,6 +36,9 @@ services:
       FRIGATE_USER: ${FRIGATE_USER:-}
       FRIGATE_PASSWORD: ${FRIGATE_PASSWORD:-}
       FRIGATE_VERIFY_SSL: ${FRIGATE_VERIFY_SSL:-0}
+      # Sight Watch VMS fleet status (Fleet page): base URL + read-only app token
+      WATCHER_URL: ${WATCHER_URL:-}
+      WATCHER_TOKEN: ${WATCHER_TOKEN:-}
       # Hyperping uptime (site Online/Offline). The key is usually set in
       # Settings -> Hyperping; this env var is the fallback:
       HYPERPING_API_KEY: ${HYPERPING_API_KEY:-}

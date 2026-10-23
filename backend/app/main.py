@@ -10,7 +10,7 @@ from starlette.requests import Request
 
 from . import maintenance, seed
 from .database import Base, engine
-from .routers import (alerts, auth_routes, live, monitors, settings_routes, sites, teams,
+from .routers import (alerts, auth_routes, fleet, live, monitors, settings_routes, sites, teams,
                       templates, users, webhooks)
 
 DATA_DIR = os.getenv("DATA_DIR", "./data")
@@ -32,7 +32,7 @@ app.add_middleware(
 )
 
 for r in (auth_routes, users, teams, sites, templates, alerts, webhooks, settings_routes, live,
-          monitors):
+          monitors, fleet):
     app.include_router(r.router)
 
 
@@ -47,7 +47,7 @@ def startup():
                 conn.execute(text(f"ALTER TABLE alerts ADD COLUMN {col} TIMESTAMPTZ"))
         except Exception:
             pass  # column already exists
-    for src in ("deepstream",):
+    for src in ("deepstream", "watcher"):
         try:
             with engine.begin() as conn:
                 conn.execute(text(f"ALTER TYPE alertsource ADD VALUE IF NOT EXISTS '{src}'"))
