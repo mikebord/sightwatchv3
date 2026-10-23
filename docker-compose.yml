@@ -39,6 +39,7 @@ services:
       # Sight Watch VMS fleet status (Fleet page): base URL + read-only app token
       WATCHER_URL: ${WATCHER_URL:-}
       WATCHER_TOKEN: ${WATCHER_TOKEN:-}
+      WATCHER_PUBLIC_URL: ${WATCHER_PUBLIC_URL:-}
       # Hyperping uptime (site Online/Offline). The key is usually set in
       # Settings -> Hyperping; this env var is the fallback:
       HYPERPING_API_KEY: ${HYPERPING_API_KEY:-}

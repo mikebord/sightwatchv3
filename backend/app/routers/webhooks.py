@@ -211,7 +211,7 @@ def parse_watcher(p: dict) -> dict:
      "label": "Camera blocked", "site": <site name = the camera's site zone>, "box", "camera",
      "message", "time": epoch seconds, "snapshot_base64": JPEG base64 (optional)}"""
     return {
-        "site": p.get("site", ""),
+        "site": str(p.get("site", "")).split(",")[0].strip(),   # a box serving two sites lists both
         "camera": p.get("camera", ""),
         "label": p.get("label", "") or str(p.get("type", "")).replace("_", " ").capitalize(),
         "message": p.get("message", ""),

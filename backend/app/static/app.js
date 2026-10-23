@@ -424,6 +424,7 @@ async function loginView() {
 
 // ------------------------------------------------------------------ shell
 const ICONS = {
+  health: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>',
   dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
   sites: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-5.1 7-11a7 7 0 1 0-14 0c0 5.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
   tpl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
@@ -570,6 +571,7 @@ function shell(active, contentHTML) {
     ["templates", "Templates", ICONS.tpl, true],
     ["teams", "Teams", ICONS.teams, true],
     ["fleet", "Fleet", ICONS.dash, ["admin", "it", "manager"].includes(ME.role)],
+    ["health", "Camera health", ICONS.health, ["admin", "it", "manager"].includes(ME.role)],
     ["users", "Users", ICONS.users, admin],
     ["settings", "Settings", ICONS.cog, admin],
   ].filter(l => l[3]);
@@ -2378,6 +2380,69 @@ async function fleetView() {
   $("#fleetrefresh").onclick = () => fleetView();
 }
 
+// ------------------------------------------------------------------ camera health (Sight Watch VMS)
+const HEALTH_BAD = Object.keys(HEALTH_LABEL);
+async function healthImg(img, c, what) {  // pictures go through the platform server (bearer token, no Watcher key in the browser)
+  try {
+    const r = await fetch(`/api/fleet/health/${encodeURIComponent(c.box)}/${encodeURIComponent(c.camera)}/${what}.jpg`,
+                          { headers: { Authorization: "Bearer " + TOKEN } });
+    if (!r.ok) throw 0;
+    img.src = URL.createObjectURL(await r.blob());
+  } catch { img.replaceWith(Object.assign(document.createElement("div"), { className: "empty-state", textContent: "No picture" })); }
+}
+async function healthView() {
+  shell("health", skelTableHTML(8));
+  let d;
+  try { d = await api("/api/fleet/health"); }
+  catch (e) { shell("health", `<div class="pagehead"><div><h1>Camera health</h1></div></div><div class="card"><div class="bd">${esc(e.message)}</div></div>`); return; }
+  if (!d.configured) {
+    shell("health", `<div class="pagehead"><div><h1>Camera health</h1></div></div>
+      <div class="card"><div class="bd">Not connected. Set <code class="ep">WATCHER_URL</code> and <code class="ep">WATCHER_TOKEN</code> on the server.</div></div>`);
+    return;
+  }
+  const cams = d.cameras, bad = c => HEALTH_BAD.includes(c.status);
+  cams.sort((a, b) => bad(b) - bad(a) || a.site.localeCompare(b.site) || a.camera.localeCompare(b.camera));
+  const nBad = cams.filter(bad).length, nLearn = cams.filter(c => c.status === "learning").length;
+  const sites = [...new Set(cams.map(c => c.site))].sort();
+  shell("health", `
+    <div class="pagehead">
+      <div><h1>Camera health</h1><div class="sub">Picture checks from Sight Watch VMS · ${cams.length} cameras · ${nBad} with a problem · ${nLearn} still learning</div></div>
+      <div style="display:flex;gap:8px">
+        <a class="btn sm" href="${esc(d.watcher_url)}/health" target="_blank" rel="noopener">Open in Sight Watch VMS</a>
+        <button class="btn sm" id="hrefresh">Refresh</button>
+      </div>
+    </div>
+    <div class="card"><div class="hd" style="gap:8px;flex-wrap:wrap">
+      <select id="hstatus"><option value="bad">Problems</option><option value="">All cameras</option><option value="ok">Healthy</option><option value="learning">Learning</option></select>
+      <select id="hsite"><option value="">All sites</option>${sites.map(s => `<option>${esc(s)}</option>`).join("")}</select>
+      <input id="hq" placeholder="Search camera" style="max-width:220px">
+    </div><div class="bd" style="padding:0;overflow:auto" id="hlist"></div></div>`);
+  const draw = () => {
+    const st = $("#hstatus").value, site = $("#hsite").value, q = $("#hq").value.trim().toLowerCase();
+    const rows = cams.filter(c => (!st || (st === "bad" ? bad(c) : c.status === st)) && (!site || c.site === site) && (!q || c.camera.toLowerCase().includes(q)));
+    $("#hlist").innerHTML = rows.length ? `<table class="tbl"><thead><tr><th>Site</th><th>Camera</th><th>Status</th><th>Since</th><th>Details</th></tr></thead>
+      <tbody>${rows.map((c, i) => `<tr class="click" data-i="${cams.indexOf(c)}"><td>${esc(c.site)}</td><td><b>${esc(c.camera)}</b></td>
+        <td><span class="sdot ${bad(c) ? "down" : c.status === "ok" ? "up" : "unknown"}"></span> ${esc(HEALTH_LABEL[c.status] || (c.status === "ok" ? "Healthy" : c.status === "learning" ? "Learning" : c.status || ""))}</td>
+        <td>${bad(c) ? agoTxt(c.since) : ""}</td><td style="color:var(--muted)">${esc(bad(c) ? c.reason : "")}</td></tr>`).join("")}</tbody></table>`
+      : `<div class="empty-state">${st === "bad" && !site && !q ? "Every camera picture looks healthy." : "No cameras match."}</div>`;
+    $("#hlist").querySelectorAll("tr[data-i]").forEach(tr => tr.onclick = () => healthModal(cams[+tr.dataset.i]));
+  };
+  ["#hstatus", "#hsite"].forEach(s => $(s).onchange = draw);
+  $("#hq").oninput = draw;
+  $("#hrefresh").onclick = () => healthView();
+  draw();
+}
+function healthModal(c) {
+  const bad = HEALTH_BAD.includes(c.status);
+  const pics = [["now", "Now"], ["ref", "Normal view"], ...(bad ? [["evidence", "When the problem began"]] : [])];
+  const m = modal(`${c.site} · ${c.camera}`, `
+    <p>${esc(HEALTH_LABEL[c.status] || c.status)}${bad ? ` · since ${agoTxt(c.since)}<br><span style="color:var(--muted)">${esc(c.reason)}</span>` : ""}</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">
+      ${pics.map(([w, t]) => `<figure style="margin:0"><img data-w="${w}" style="width:100%;border-radius:6px;background:var(--panel-2)" alt="${t}"><figcaption style="font-size:12px;color:var(--muted)">${t}</figcaption></figure>`).join("")}
+    </div>`, true);
+  m.el.querySelectorAll("img[data-w]").forEach(img => healthImg(img, c, img.dataset.w));
+}
+
 // ------------------------------------------------------------------ router
 async function render() {
   if (!ME) return loginView();
@@ -2392,6 +2457,7 @@ async function render() {
     if (h.startsWith("#/templates")) return await templatesView();
     if (h.startsWith("#/teams")) return await teamsView();
     if (h.startsWith("#/fleet")) return ["admin", "it", "manager"].includes(ME.role) ? await fleetView() : await dashboardView();
+    if (h.startsWith("#/health")) return ["admin", "it", "manager"].includes(ME.role) ? await healthView() : await dashboardView();
     if (h.startsWith("#/users")) return ME.role === "admin" ? await usersView() : await dashboardView();
     if (h.startsWith("#/settings")) return ME.role === "admin" ? await settingsView() : await dashboardView();
     return await dashboardView();
